@@ -22,6 +22,7 @@ import { toast } from '../../../lib/toast.ts';
 import { AdminGuestModal, ExtendedGuestFormData } from './AdminGuestModal.tsx';
 import { parseRsvpOptionalFields } from '../../../lib/rsvpOptionalFields.ts';
 import { parseGuestCompanionNames } from '../../../lib/guestCompanions.ts';
+import { exportGuestsToExcel } from '../../../lib/excelExport.ts';
 
 interface AdminGuestsTabProps {
   settings: WeddingSettings;
@@ -55,6 +56,27 @@ export const AdminGuestsTab: React.FC<AdminGuestsTabProps> = ({
   onGuestsImported,
 }) => {
   const optionalFields = parseRsvpOptionalFields(settings.rsvpOptionalFields);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+
+  const handleExportExcel = async () => {
+    try {
+      setIsExportingExcel(true);
+      await exportGuestsToExcel({
+        guests,
+        settings,
+        stats,
+        filterStatus,
+        search,
+        eventLabel: 'cumpleanos',
+      });
+      toast.success('Archivo Excel de Invitados & RSVP descargado', 'Exportado');
+    } catch (err) {
+      console.error('Error exporting guests to Excel:', err);
+      toast.error('No se pudo exportar la lista de invitados a Excel', 'Error');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
 
   // Add / Edit Modal State
   const [showGuestModal, setShowGuestModal] = useState(false);
@@ -441,7 +463,19 @@ export const AdminGuestsTab: React.FC<AdminGuestsTabProps> = ({
             <span>Importar Excel / Pegar</span>
           </button>
 
-          {/* BOTÓN 2: EXPORTAR CSV */}
+          {/* BOTÓN 2: EXPORTAR EXCEL */}
+          <button
+            type="button"
+            onClick={() => { void handleExportExcel(); }}
+            disabled={loading || isExportingExcel}
+            className="px-4 py-2 rounded-full border border-emerald-700 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:cursor-wait shadow-xs transition-colors"
+            title="Descargar lista de Invitados & RSVP en formato Excel (.xlsx)"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>{isExportingExcel ? 'Exportando...' : 'Exportar Excel'}</span>
+          </button>
+
+          {/* BOTÓN 3: EXPORTAR CSV */}
           <button
             onClick={onExportCsv}
             className="px-4 py-2 rounded-full border border-[#5A5A40] text-[#5A5A40] hover:bg-[#5A5A40]/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"

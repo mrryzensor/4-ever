@@ -13,11 +13,13 @@ import {
   Image as ImageIcon,
   Clock,
   Filter,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { GalleryPhoto, PhotoComment, WeddingSettings } from '../../../types.ts';
 import { toast } from '../../../lib/toast.ts';
 import { parseDriveFolderUrl } from '../../../lib/driveFolder.ts';
 import { getDrivePhotoFallbackTitle, parseDrivePhotoTitles } from '../../../lib/galleryPhotoTitles.ts';
+import { exportGalleryToExcel } from '../../../lib/excelExport.ts';
 
 interface AdminGalleryTabProps {
   settings: WeddingSettings;
@@ -33,6 +35,25 @@ export const AdminGalleryTab: React.FC<AdminGalleryTabProps> = ({
   const [selectedPhotoFilter, setSelectedPhotoFilter] = useState<number | 'all'>('all');
   const [commentSearch, setCommentSearch] = useState('');
   const [isDeletingCommentId, setIsDeletingCommentId] = useState<string | null>(null);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+
+  const handleExportExcel = async () => {
+    try {
+      setIsExportingExcel(true);
+      await exportGalleryToExcel({
+        photos,
+        comments,
+        settings,
+        eventLabel: 'cumpleanos',
+      });
+      toast.success('Archivo Excel de Galería & Interacción descargado', 'Exportado');
+    } catch (err) {
+      console.error('Error exporting gallery to Excel:', err);
+      toast.error('No se pudo exportar Galería & Interacción a Excel', 'Error');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
 
   const weddingId = settings.id || 1;
 
@@ -205,19 +226,36 @@ export const AdminGalleryTab: React.FC<AdminGalleryTabProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadData}
-          disabled={loading}
-          className="px-4 py-2 rounded-xl bg-[#FAF9F0] hover:bg-[#F2EFE0] text-[#5A5A40] border border-[#E5E2D0] text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs self-start sm:self-auto cursor-pointer"
-        >
-          {loading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="w-3.5 h-3.5" />
-          )}
-          <span>Actualizar Datos</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => { void handleExportExcel(); }}
+            disabled={loading || isExportingExcel}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white border border-emerald-700 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer disabled:cursor-wait"
+            title="Descargar métricas, fotos y comentarios de la galería en formato Excel (.xlsx)"
+          >
+            {isExportingExcel ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+            )}
+            <span>{isExportingExcel ? 'Exportando...' : 'Exportar Excel'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="px-4 py-2 rounded-xl bg-[#FAF9F0] hover:bg-[#F2EFE0] text-[#5A5A40] border border-[#E5E2D0] text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+          >
+            {loading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>Actualizar Datos</span>
+          </button>
+        </div>
       </div>
 
       {/* 2. Top KPI Cards */}
