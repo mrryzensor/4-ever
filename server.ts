@@ -1834,6 +1834,8 @@ async function startServer() {
   const signDriveThumbnail = (secret: string, eventId: number, folderId: string, fileId: string, source: string) =>
     createHmac('sha256', secret).update(`${eventId}:${folderId}:${fileId}:${source}`).digest('hex');
   const DRIVE_IMAGE_WIDTHS = [640, 960, 1440, 1920] as const;
+  const signDriveVideo = (secret: string, eventId: number, folderId: string, fileId: string) =>
+    createHmac('sha256', secret).update(`drive-video:${eventId}:${folderId}:${fileId}`).digest('hex');
   type DriveImageWidth = (typeof DRIVE_IMAGE_WIDTHS)[number];
   const signStableDriveAsset = (
     secret: string,
@@ -2046,11 +2048,69 @@ async function startServer() {
         folderName: current.folderName,
         folders,
         photos,
+        videos: await (async () => {
+          const videosUrl = new URL('https://www.googleapis.com/drive/v3/files');
+          videosUrl.searchParams.set('q', `'${current.folderId}' in parents and trashed = false and mimeType contains 'video/'`);
+          videosUrl.searchParams.set('pageSize', '100');
+          videosUrl.searchParams.set('orderBy', 'createdTime desc');
+          videosUrl.searchParams.set('supportsAllDrives', 'true');
+          videosUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+          videosUrl.searchParams.set('fields', 'files(id,name,mimeType,resourceKey)');
+          const response = await fetch(videosUrl, { headers: driveHeaders, signal: AbortSignal.timeout(12000) });
+          if (!response.ok) throw new Error(`Google Drive videos returned HTTP ${response.status}.`);
+          const result = await response.json() as { files?: Array<{ id: string; name?: string; mimeType?: string; resourceKey?: string }> };
+          return (result.files || []).flatMap((file) => {
+            if (!file.id || !file.mimeType?.startsWith('video/')) return [];
+            const signature = signDriveVideo(apiKey, weddingId, rootFolderId, file.id);
+            const url = new URL(`/api/drive-folders/${encodeURIComponent(rootFolderId)}/videos/${encodeURIComponent(file.id)}`, 'https://relative.invalid');
+            url.searchParams.set('signature', signature);
+            url.searchParams.set('weddingId', String(weddingId));
+            return [{ id: file.id, name: file.name || 'Video de Drive', videoUrl: url.toString() }];
+          });
+        })(),
         nextPageToken: photoResult.nextPageToken,
       });
     } catch (error) {
       console.error('Google Drive folder browser failed:', error instanceof Error ? error.message : 'Unknown error');
       return res.status(502).json({ error: 'No pudimos conectar con Google Drive en este momento.' });
+    }
+  });
+
+  // Public Drive folders can back the invitation gallery without exposing the API key to browsers.
+  app.get('/api/drive-folders/:folderId/videos/:fileId', async (req, res) => {
+    const apiKey = process.env.GOOGLE_DRIVE_API_KEY?.trim();
+    const folderId = req.params.folderId;
+    const fileId = req.params.fileId;
+    const weddingId = Number(req.query.weddingId);
+    const signature = typeof req.query.signature === 'string' ? req.query.signature : '';
+    if (!apiKey) return res.status(503).send('La reproducción de videos de Drive no está configurada.');
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(folderId) || !/^[A-Za-z0-9_-]{1,200}$/.test(fileId) || !Number.isSafeInteger(weddingId) || weddingId < 1) {
+      return res.status(400).send('La URL del video no es válida.');
+    }
+    const expected = signDriveVideo(apiKey, weddingId, folderId, fileId);
+    const signatureBuffer = Buffer.from(signature);
+    const expectedBuffer = Buffer.from(expected);
+    if (signatureBuffer.length !== expectedBuffer.length || !timingSafeEqual(signatureBuffer, expectedBuffer)) return res.status(403).send('No se autorizó la reproducción de este video.');
+    const settings = await getWeddingSettings(weddingId);
+    const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
+    if (!configuredFolder || configuredFolder.folderId !== folderId) return res.status(404).send('Esta carpeta no está configurada para el evento.');
+    try {
+      const mediaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
+      mediaUrl.searchParams.set('alt', 'media');
+      const headers: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
+      const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
+      if (resourceKey) headers['X-Goog-Drive-Resource-Keys'] = `${fileId}/${resourceKey}`;
+      const upstream = await fetch(mediaUrl, { headers, signal: AbortSignal.timeout(30000) });
+      if (!upstream.ok || !upstream.body) return res.status(upstream.status === 404 ? 404 : 502).send('No se pudo cargar el video desde Drive.');
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      res.setHeader('Accept-Ranges', 'bytes');
+      const { Readable } = await import('stream');
+      return Readable.fromWeb(upstream.body as any).pipe(res);
+    } catch (error) {
+      console.error('Google Drive video proxy failed:', error instanceof Error ? error.message : 'Unknown error');
+      return res.status(502).send('No se pudo cargar el video desde Drive.');
     }
   });
 

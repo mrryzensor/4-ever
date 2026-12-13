@@ -2104,6 +2104,12 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                     Agregar Video a la Invitación
                   </h5>
 
+                  <DrivePhotoPicker settings={settings} onChange={onChange} defaultDestination="video" onSelectVideo={(video) => {
+                    setNewVideoTitle(video.name.replace(/\.[^.]+$/, ''));
+                    setNewVideoUrl(video.videoUrl);
+                    setNewVideoPlatform('direct');
+                  }} />
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-semibold text-stone-700 mb-1">
