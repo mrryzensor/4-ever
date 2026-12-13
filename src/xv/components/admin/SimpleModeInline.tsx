@@ -288,6 +288,22 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
     }
   };
 
+  const addDriveVideoToStory = async (video: { name: string; videoUrl: string }) => {
+    const title = video.name.replace(/\.[^.]+$/, '').trim() || 'Video de nuestra historia';
+    const response = await fetch('/api/videos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ weddingId: settings.id || 1, title, videoUrl: video.videoUrl, platform: 'direct', authorName: settings.coupleNames || 'Los Novios' }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || 'No se pudo agregar el video de Drive.');
+    }
+    const created = await response.json();
+    setVideoList((current) => [created, ...current.filter((entry) => entry.videoUrl !== created.videoUrl)]);
+    onChange({ showVideoMemories: true });
+  };
+
   const handleDeleteVideo = async (videoId: number) => {
     try {
       setVideoList((prev) => prev.filter((v) => v.id !== videoId));
@@ -1924,11 +1940,7 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                     Agregar Video a la Invitación
                   </h5>
 
-                  <DrivePhotoPicker settings={settings} onChange={onChange} defaultDestination="video" onSelectVideo={(video) => {
-                    setNewVideoTitle(video.name.replace(/\.[^.]+$/, ''));
-                    setNewVideoUrl(video.videoUrl);
-                    setNewVideoPlatform('direct');
-                  }} />
+                  <DrivePhotoPicker settings={settings} onChange={onChange} defaultDestination="video" onSelectVideo={addDriveVideoToStory} />
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
