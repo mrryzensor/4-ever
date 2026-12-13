@@ -2096,23 +2096,140 @@ async function startServer() {
     const settings = await getWeddingSettings(weddingId);
     const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
     if (!configuredFolder || configuredFolder.folderId !== folderId) return res.status(404).send('Esta carpeta no está configurada para el evento.');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
+    const onClientClose = () => {
+      controller.abort();
+    };
+    res.on('close', onClientClose);
+
     try {
       const mediaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
       mediaUrl.searchParams.set('alt', 'media');
+      mediaUrl.searchParams.set('supportsAllDrives', 'true');
       const headers: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
       const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
-      if (resourceKey) headers['X-Goog-Drive-Resource-Keys'] = `${fileId}/${resourceKey}`;
-      const upstream = await fetch(mediaUrl, { headers, signal: AbortSignal.timeout(30000) });
-      if (!upstream.ok || !upstream.body) return res.status(upstream.status === 404 ? 404 : 502).send('No se pudo cargar el video desde Drive.');
+      const keyPairs = [[folderId, configuredFolder.resourceKey || ''], [fileId, resourceKey]]
+        .filter(([id, key], index, entries) => Boolean(key) && entries.findIndex(([otherId]) => otherId === id) === index)
+        .map(([id, key]) => `${id}/${key}`);
+      if (keyPairs.length) headers['X-Goog-Drive-Resource-Keys'] = keyPairs.join(',');
+
+      const MAX_STREAM_CHUNK_BYTES = 3 * 1024 * 1024;
+      const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+      if (rawRange) {
+        const rangeMatch = /^bytes=(\d+)-(\d*)$/i.exec(rawRange);
+        if (!rangeMatch) {
+          return res.status(416).send('Rango de bytes no válido.');
+        }
+        const start = Number(rangeMatch[1]);
+        const requestedEnd = rangeMatch[2] ? Number(rangeMatch[2]) : null;
+        if (!Number.isSafeInteger(start) || start < 0 || (requestedEnd !== null && (!Number.isSafeInteger(requestedEnd) || requestedEnd < start))) {
+          return res.status(416).send('Rango de bytes no válido.');
+        }
+        const clampedEnd = requestedEnd !== null
+          ? Math.min(requestedEnd, start + MAX_STREAM_CHUNK_BYTES - 1)
+          : start + MAX_STREAM_CHUNK_BYTES - 1;
+        headers.Range = `bytes=${start}-${clampedEnd}`;
+      }
+
+      const upstream = await fetch(mediaUrl, { headers, signal: controller.signal });
+      if (upstream.status === 416) {
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        res.setHeader('Accept-Ranges', 'bytes');
+        return res.status(416).end();
+      }
+      if (!upstream.ok || !upstream.body) {
+        return res.status(upstream.status === 404 ? 404 : 502).send('No se pudo cargar el video desde Drive.');
+      }
+
+      res.status(upstream.status === 206 ? 206 : 200);
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
       const contentLength = upstream.headers.get('content-length');
       if (contentLength) res.setHeader('Content-Length', contentLength);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
       res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+
       const { Readable } = await import('stream');
-      return Readable.fromWeb(upstream.body as any).pipe(res);
-    } catch (error) {
+      const { pipeline } = await import('stream/promises');
+      await pipeline(Readable.fromWeb(upstream.body as any), res, { signal: controller.signal });
+      return undefined;
+    } catch (error: any) {
+      if (controller.signal.aborted || error?.name === 'AbortError' || error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+        return undefined;
+      }
       console.error('Google Drive video proxy failed:', error instanceof Error ? error.message : 'Unknown error');
-      return res.status(502).send('No se pudo cargar el video desde Drive.');
+      if (!res.headersSent) {
+        return res.status(502).send('No se pudo cargar el video desde Drive.');
+      }
+      return undefined;
+    } finally {
+      clearTimeout(timeoutId);
+      res.off('close', onClientClose);
+    }
+  });
+
+  app.get('/api/drive-folders/:folderId/videos/:fileId/poster', async (req, res) => {
+    const apiKey = process.env.GOOGLE_DRIVE_API_KEY?.trim();
+    const folderId = req.params.folderId;
+    const fileId = req.params.fileId;
+    const weddingId = Number(req.query.weddingId);
+    const signature = typeof req.query.signature === 'string' ? req.query.signature : '';
+    if (!apiKey) return res.sendStatus(503);
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(folderId) || !/^[A-Za-z0-9_-]{1,200}$/.test(fileId) || !Number.isSafeInteger(weddingId) || weddingId < 1) {
+      return res.sendStatus(400);
+    }
+    const expected = signDriveVideo(apiKey, weddingId, folderId, fileId);
+    const signatureBuffer = Buffer.from(signature);
+    const expectedBuffer = Buffer.from(expected);
+    if (signatureBuffer.length !== expectedBuffer.length || !timingSafeEqual(signatureBuffer, expectedBuffer)) {
+      return res.sendStatus(403);
+    }
+    const settings = await getWeddingSettings(weddingId);
+    const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
+    if (!configuredFolder || configuredFolder.folderId !== folderId) return res.sendStatus(404);
+
+    try {
+      const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
+      const keyPairs = [[folderId, configuredFolder.resourceKey || ''], [fileId, resourceKey]]
+        .filter(([id, key], index, entries) => Boolean(key) && entries.findIndex(([otherId]) => otherId === id) === index)
+        .map(([id, key]) => `${id}/${key}`);
+      const driveHeaders: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
+      if (keyPairs.length) driveHeaders['X-Goog-Drive-Resource-Keys'] = keyPairs.join(',');
+
+      const metadataUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
+      metadataUrl.searchParams.set('fields', 'id,mimeType,thumbnailLink');
+      metadataUrl.searchParams.set('supportsAllDrives', 'true');
+      const metadataResponse = await fetch(metadataUrl, { headers: driveHeaders, signal: AbortSignal.timeout(10000) });
+      if (!metadataResponse.ok) return res.sendStatus(404);
+      const metadata = await metadataResponse.json() as { mimeType?: string; thumbnailLink?: string };
+      if (!metadata.mimeType?.startsWith('video/') || !metadata.thumbnailLink) return res.sendStatus(404);
+
+      const posterUrl = new URL(metadata.thumbnailLink);
+      if (posterUrl.protocol !== 'https:' || !posterUrl.hostname.endsWith('.googleusercontent.com')) {
+        return res.sendStatus(404);
+      }
+      if (/=s\d+(?:-[a-z-]+)?$/i.test(posterUrl.pathname)) {
+        posterUrl.pathname = posterUrl.pathname.replace(/=s\d+(?:-[a-z-]+)?$/i, '=s1280');
+      } else {
+        posterUrl.pathname = `${posterUrl.pathname}=s1280`;
+      }
+
+      const posterResponse = await fetch(posterUrl, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+      if (!posterResponse.ok) return res.sendStatus(404);
+      const contentType = posterResponse.headers.get('content-type')?.split(';')[0].trim() || '';
+      if (!/^image\/(avif|gif|jpeg|png|webp)$/i.test(contentType)) return res.sendStatus(404);
+
+      const image = Buffer.from(await posterResponse.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(image.length));
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+      return res.send(image);
+    } catch {
+      return res.sendStatus(404);
     }
   });
 

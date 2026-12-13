@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ExternalLink,
@@ -7,6 +7,7 @@ import {
   Link as LinkIcon,
   Loader2,
   Plus,
+  RefreshCw,
   Trash2,
   Video,
   X,
@@ -55,6 +56,170 @@ export interface VideoSectionConfig {
 interface VideoSectionBaseProps extends VideoSectionProps {
   config: VideoSectionConfig;
 }
+
+const deriveDrivePosterUrl = (videoUrl: string): string | undefined => {
+  const normalized = normalizeDriveVideoUrl(videoUrl);
+  const match = /^(\/api\/drive-folders\/[^/]+\/videos\/[^/?#]+)(\?.*)?$/.exec(normalized);
+  if (!match) return undefined;
+  return `${match[1]}/poster${match[2] || ''}`;
+};
+
+const DirectVideoPlayer: React.FC<{
+  videoUrl: string;
+  title: string;
+  accentColorHex: string;
+}> = ({ videoUrl, title, accentColorHex }) => {
+  const playbackUrl = useMemo(() => normalizeDriveVideoUrl(videoUrl), [videoUrl]);
+  const posterUrl = useMemo(() => deriveDrivePosterUrl(videoUrl), [videoUrl]);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [bufferedPercent, setBufferedPercent] = useState(0);
+  const [hasError, setHasError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    setIsInitialLoading(true);
+    setIsBuffering(false);
+    setBufferedPercent(0);
+    setHasError(false);
+  }, [playbackUrl, retryCount]);
+
+  const updateBuffered = useCallback(() => {
+    const el = videoRef.current;
+    if (!el || !el.duration || !Number.isFinite(el.duration) || el.buffered.length === 0) {
+      return;
+    }
+    const end = el.buffered.end(el.buffered.length - 1);
+    const pct = Math.min(100, Math.max(0, Math.round((end / el.duration) * 100)));
+    setBufferedPercent(pct);
+  }, []);
+
+  const showOverlayLoader = !hasError && (isInitialLoading || isBuffering);
+
+  return (
+    <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-stone-950 shadow-lg">
+      <video
+        key={`${playbackUrl}-${retryCount}`}
+        ref={videoRef}
+        src={playbackUrl}
+        poster={posterUrl}
+        controls
+        playsInline
+        preload="metadata"
+        aria-label={title}
+        onLoadStart={() => {
+          setIsInitialLoading(true);
+          setHasError(false);
+        }}
+        onLoadedMetadata={() => {
+          setIsInitialLoading(false);
+          updateBuffered();
+        }}
+        onLoadedData={() => {
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+          updateBuffered();
+        }}
+        onCanPlay={() => {
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+          updateBuffered();
+        }}
+        onWaiting={() => {
+          setIsBuffering(true);
+          updateBuffered();
+        }}
+        onStalled={() => {
+          setIsBuffering(true);
+        }}
+        onPlaying={() => {
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+        }}
+        onProgress={updateBuffered}
+        onError={() => {
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+          setHasError(true);
+        }}
+        className="w-full h-full object-contain bg-black"
+      />
+
+      {showOverlayLoader && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-12 flex items-center justify-center bg-black/35 backdrop-blur-[2px] px-4">
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl bg-stone-950/80 border border-white/10 px-5 py-4 text-center text-white shadow-xl">
+            <div className="relative flex items-center justify-center">
+              <div
+                className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border-2 border-white/15 animate-spin"
+                style={{ borderTopColor: accentColorHex }}
+              />
+              <Film className="absolute h-4 w-4 text-white/85" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-xs sm:text-sm font-medium tracking-wide text-white">
+                {isBuffering ? 'Cargando búfer...' : 'Conectando transmisión...'}
+              </p>
+              {bufferedPercent > 0 && (
+                <p className="text-[10px] sm:text-[11px] text-stone-300 font-mono">
+                  {bufferedPercent}% en búfer
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hasError && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-stone-950/90 p-5 text-center text-stone-200">
+          <Film className="h-9 w-9 text-stone-400" />
+          <p className="text-xs sm:text-sm font-medium">
+            No se pudo cargar la transmisión del video.
+          </p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((count) => count + 1)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-4 py-2 text-xs font-semibold text-white cursor-pointer transition-colors"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Reintentar</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const YouTubeVideoPlayer: React.FC<{
+  embedId: string;
+  title: string;
+  accentColorHex: string;
+}> = ({ embedId, title, accentColorHex }) => {
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+
+  return (
+    <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
+      {!iframeLoaded && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-stone-950 text-white">
+          <div
+            className="h-11 w-11 rounded-full border-2 border-white/15 animate-spin"
+            style={{ borderTopColor: accentColorHex }}
+          />
+          <p className="text-xs text-stone-300">Cargando reproductor...</p>
+        </div>
+      )}
+      <iframe
+        src={`https://www.youtube-nocookie.com/embed/${embedId}?rel=0`}
+        title={title}
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allowFullScreen
+        onLoad={() => setIframeLoaded(true)}
+        className="relative z-10 w-full h-full border-0"
+      />
+    </div>
+  );
+};
 
 export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
   weddingId = 1,
@@ -223,18 +388,27 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
     }
   };
 
+  const activeTheme = resolveInvitationTheme(
+    settings ? { ...settings, cardStyle: settings.cardStyle || cardStyle } : { cardStyle },
+    config.themes,
+    config.fallbackStyle,
+  );
+  const isDark = activeTheme.isDark;
+  const secondaryTextClass = activeTheme.textSecondaryClass.startsWith('#')
+    ? ''
+    : activeTheme.textSecondaryClass;
+  const secondaryTextStyle = activeTheme.textSecondaryClass.startsWith('#')
+    ? { color: activeTheme.textSecondaryClass }
+    : undefined;
+
   const renderEmbed = (video: WeddingVideo) => {
     if (video.platform === 'youtube' && video.embedId) {
       return (
-        <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
-          <iframe
-            src={`https://www.youtube-nocookie.com/embed/${video.embedId}?rel=0`}
-            title={video.title}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-            className="w-full h-full border-0"
-          />
-        </div>
+        <YouTubeVideoPlayer
+          embedId={video.embedId}
+          title={video.title}
+          accentColorHex={activeTheme.accentColorHex}
+        />
       );
     }
 
@@ -278,31 +452,23 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
       );
     }
 
-    const playbackUrl = normalizeDriveVideoUrl(video.videoUrl);
     return (
-      <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
-        <video
-          src={playbackUrl}
-          controls
-          preload="metadata"
-          className="w-full h-full object-cover"
-        />
-      </div>
+      <DirectVideoPlayer
+        videoUrl={video.videoUrl}
+        title={video.title}
+        accentColorHex={activeTheme.accentColorHex}
+      />
     );
   };
 
-  const activeTheme = resolveInvitationTheme(
-    settings ? { ...settings, cardStyle: settings.cardStyle || cardStyle } : { cardStyle },
-    config.themes,
-    config.fallbackStyle,
-  );
-  const isDark = activeTheme.isDark;
-  const secondaryTextClass = activeTheme.textSecondaryClass.startsWith('#')
-    ? ''
-    : activeTheme.textSecondaryClass;
-  const secondaryTextStyle = activeTheme.textSecondaryClass.startsWith('#')
-    ? { color: activeTheme.textSecondaryClass }
-    : undefined;
+  const videoGridClass =
+    videos.length === 1
+      ? 'grid grid-cols-1 mx-auto w-full max-w-4xl xl:max-w-5xl gap-6'
+      : isAdmin
+        ? 'grid grid-cols-1 mx-auto w-full max-w-4xl gap-6'
+        : videos.length === 2
+          ? 'grid grid-cols-1 md:grid-cols-2 mx-auto w-full max-w-6xl gap-6 lg:gap-8'
+          : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8';
 
   return (
     <section
@@ -525,13 +691,26 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
         )}
       </div>
 
-      <div className="max-w-7xl mx-auto pt-4">
+      <div className="w-full max-w-[1440px] mx-auto pt-4">
         {loading ? (
-          <div
-            data-typography-role="body"
-            className="py-12 text-center text-sm text-stone-400"
-          >
-            Cargando videos...
+          <div className="mx-auto w-full max-w-4xl xl:max-w-5xl">
+            <div
+              className={`rounded-3xl p-5 border shadow-sm space-y-4 ${
+                isDark
+                  ? `${activeTheme.cardBgClass} text-[#FDFCF0]`
+                  : activeTheme.cardBgClass
+              }`}
+            >
+              <div className="relative w-full aspect-video rounded-2xl bg-stone-900/80 flex flex-col items-center justify-center gap-3 text-white">
+                <div
+                  className="h-12 w-12 rounded-full border-2 border-white/15 animate-spin"
+                  style={{ borderTopColor: activeTheme.accentColorHex }}
+                />
+                <p data-typography-role="body" className="text-xs sm:text-sm text-stone-200">
+                  Cargando momentos en video...
+                </p>
+              </div>
+            </div>
           </div>
         ) : videos.length === 0 ? (
           <div
@@ -562,11 +741,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
             </p>
           </div>
         ) : (
-          <div
-            className={`grid grid-cols-1 gap-6 ${
-              isAdmin ? 'mx-auto max-w-3xl' : 'md:grid-cols-2 lg:grid-cols-3 lg:gap-8'
-            }`}
-          >
+          <div className={videoGridClass}>
             {videos.map((video) => (
               <motion.div
                 layout
