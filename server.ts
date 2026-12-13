@@ -2062,10 +2062,12 @@ async function startServer() {
           return (result.files || []).flatMap((file) => {
             if (!file.id || !file.mimeType?.startsWith('video/')) return [];
             const signature = signDriveVideo(apiKey, weddingId, rootFolderId, file.id);
+            const resourceKey = file.resourceKey && /^[A-Za-z0-9_-]{1,512}$/.test(file.resourceKey) ? file.resourceKey : '';
             const url = new URL(`/api/drive-folders/${encodeURIComponent(rootFolderId)}/videos/${encodeURIComponent(file.id)}`, 'https://relative.invalid');
             url.searchParams.set('signature', signature);
             url.searchParams.set('weddingId', String(weddingId));
-            return [{ id: file.id, name: file.name || 'Video de Drive', videoUrl: url.toString() }];
+            if (resourceKey) url.searchParams.set('resourceKey', resourceKey);
+            return [{ id: file.id, name: file.name || 'Video de Drive', videoUrl: `${url.pathname}${url.search}` }];
           });
         })(),
         nextPageToken: photoResult.nextPageToken,

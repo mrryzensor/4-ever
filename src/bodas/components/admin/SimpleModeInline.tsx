@@ -279,6 +279,7 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
         setNewVideoUrl('');
         setNewVideoDesc('');
         loadCoupleVideos();
+        window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
       }
     } catch (err) {
       console.error('Error adding video:', err);
@@ -287,10 +288,28 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
     }
   };
 
+  const addDriveVideoToStory = async (video: { name: string; videoUrl: string }) => {
+    const title = video.name.replace(/\.[^.]+$/, '').trim() || 'Video de nuestra historia';
+    const response = await fetch('/api/videos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ weddingId: settings.id || 1, title, videoUrl: video.videoUrl, platform: 'direct', authorName: settings.coupleNames || 'Los Novios' }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || 'No se pudo agregar el video de Drive.');
+    }
+    const created = await response.json();
+    setVideoList((current) => [created, ...current.filter((entry) => entry.videoUrl !== created.videoUrl)]);
+    onChange({ showVideoMemories: true });
+    window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
+  };
+
   const handleDeleteVideo = async (videoId: number) => {
     try {
       setVideoList((prev) => prev.filter((v) => v.id !== videoId));
       await fetch(`/api/videos/${videoId}`, { method: 'DELETE' });
+      window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
     } catch (err) {
       console.error('Error deleting video:', err);
     }
@@ -2042,6 +2061,15 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                     Agregar Video a la Invitación
                   </h5>
 
+                  <DrivePhotoPicker
+                    settings={settings}
+                    onChange={onChange}
+                    defaultDestination="video"
+                    inline
+                    addedVideoUrls={videoList.map((v) => v.videoUrl)}
+                    onSelectVideo={addDriveVideoToStory}
+                  />
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-semibold text-stone-700 mb-1">
@@ -2078,7 +2106,7 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                       Enlace del Video (URL de YouTube / Vimeo / TikTok)
                     </label>
                     <input
-                      type="url"
+                      type="text"
                       value={newVideoUrl}
                       onChange={(e) => setNewVideoUrl(e.target.value)}
                       placeholder="https://www.youtube.com/watch?v=..."

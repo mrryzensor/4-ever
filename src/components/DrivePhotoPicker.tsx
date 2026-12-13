@@ -14,6 +14,7 @@ import type { WeddingSettings } from '../types.ts';
 import { parseDriveFolderUrl } from '../lib/driveFolder.ts';
 import { getDrivePhotoFallbackTitle, parseDrivePhotoTitles } from '../lib/galleryPhotoTitles.ts';
 import type { DriveGalleryPhoto } from './DriveFolderPhotos.tsx';
+import { DriveVideoBrowser } from './DriveVideoBrowser.tsx';
 
 type Destination = 'gallery' | 'hero' | 'video';
 type DriveFolder = { id: string; name: string; browseToken: string };
@@ -31,6 +32,8 @@ interface DrivePhotoPickerProps {
   onChange: (updated: Partial<WeddingSettings>) => void;
   defaultDestination?: Destination;
   className?: string;
+  inline?: boolean;
+  addedVideoUrls?: string[];
   onSelectVideo?: (video: { id: string; name: string; videoUrl: string }) => void | Promise<void>;
 }
 
@@ -62,10 +65,13 @@ export const DrivePhotoPicker: React.FC<DrivePhotoPickerProps> = ({
   onChange,
   defaultDestination = 'gallery',
   className = '',
+  inline = defaultDestination === 'video',
+  addedVideoUrls = [],
   onSelectVideo,
 }) => {
   const folder = useMemo(() => parseDriveFolderUrl(settings.galleryExternalAlbumUrl), [settings.galleryExternalAlbumUrl]);
   const [isOpen, setIsOpen] = useState(false);
+  const [isInlineOpen, setIsInlineOpen] = useState(false);
   const [destination, setDestination] = useState<Destination>(defaultDestination);
   const [trail, setTrail] = useState<Array<{ name: string; browseToken?: string }>>([{ name: 'Carpeta principal' }]);
   const [folders, setFolders] = useState<DriveFolder[]>([]);
@@ -328,6 +334,32 @@ export const DrivePhotoPicker: React.FC<DrivePhotoPickerProps> = ({
     </div>,
     document.body,
   ) : null;
+
+  if (inline && defaultDestination === 'video') {
+    return (
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          onClick={() => setIsInlineOpen((prev) => !prev)}
+          aria-expanded={isInlineOpen}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border border-[#5A5A40]/20 bg-white px-3.5 py-2 text-xs font-semibold text-[#484833] shadow-xs hover:bg-[#FAF9F0] cursor-pointer ${className}`}
+        >
+          <Video className="h-4 w-4" />
+          <span>{isInlineOpen ? 'Ocultar videos de Drive' : 'Elegir video de Drive'}</span>
+        </button>
+        {isInlineOpen && (
+          <DriveVideoBrowser
+            settings={settings}
+            weddingId={settings.id}
+            addedVideoUrls={addedVideoUrls}
+            onSelectVideo={async (video) => {
+              await onSelectVideo?.(video);
+            }}
+          />
+        )}
+      </div>
+    );
+  }
 
   return <>
     <button type="button" onClick={openPicker} className={`inline-flex items-center justify-center gap-2 rounded-xl border border-[#5A5A40]/20 bg-white px-3.5 py-2 text-xs font-semibold text-[#484833] shadow-xs hover:bg-[#FAF9F0] ${className}`}>

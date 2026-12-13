@@ -268,8 +268,17 @@ export const LiveInvitationCanvas: React.FC<LiveInvitationCanvasProps> = ({
       if (Number(weddingId) !== Number(settingsRef.current.id || 1)) return;
       iframeRef.current?.contentWindow?.postMessage({ type: 'ATELIER_REFRESH_GALLERY', weddingId }, window.location.origin);
     };
+    const handleVideosRefresh = (event: Event) => {
+      const weddingId = (event as CustomEvent<{ weddingId?: number }>).detail?.weddingId;
+      if (Number(weddingId) !== Number(settingsRef.current.id || 1)) return;
+      iframeRef.current?.contentWindow?.postMessage({ type: 'ATELIER_REFRESH_VIDEOS', weddingId }, window.location.origin);
+    };
     window.addEventListener('atelier:gallery-refresh', handleGalleryRefresh);
-    return () => window.removeEventListener('atelier:gallery-refresh', handleGalleryRefresh);
+    window.addEventListener('atelier:videos-refresh', handleVideosRefresh);
+    return () => {
+      window.removeEventListener('atelier:gallery-refresh', handleGalleryRefresh);
+      window.removeEventListener('atelier:videos-refresh', handleVideosRefresh);
+    };
   }, []);
 
   // Fit to Viewport / Auto-fit calculator

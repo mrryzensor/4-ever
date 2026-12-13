@@ -1755,11 +1755,11 @@ export default function App() {
     gallery: galleryInEventDetails ? null : gallerySection,
     video: settings.showVideoMemories === true ? (
       settingsEventCategory === 'xv' ? (
-        <XvVideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} />
+        <XvVideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} onChange={handleUpdateSettings} />
       ) : settingsEventCategory === 'birthday' ? (
-        <BirthdayVideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} />
+        <BirthdayVideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} onChange={handleUpdateSettings} />
       ) : (
-        <VideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} />
+        <VideoSection key="video" weddingId={settings.id} isAdmin={!isDemoMode && Boolean(currentUser)} cardStyle={settings.cardStyle} dividerStyle={settings.dividerStyle} settings={settings} onChange={handleUpdateSettings} />
       )
     ) : null,
     hotels: <HotelsSection key="hotels" settings={settings} eventType={settingsEventCategory} />,

@@ -33,6 +33,8 @@ import { ShareMessageSettings } from '../../../components/admin/settings/ShareMe
 import { VideoSection } from '../VideoSection.tsx';
 import { AdminSimpleCoverageSettings } from '../../../components/admin/settings/AdminSimpleCoverageSettings.tsx';
 import { AdvancedModeOrganizer } from '../../../components/admin/AdvancedModeOrganizer.tsx';
+import { BIRTHDAY_CARD_THEMES } from '../../themes.ts';
+import { resolveInvitationTheme } from '../../../lib/invitationTheme.ts';
 
 interface AdminSettingsTabProps {
   settings: WeddingSettings;
@@ -132,7 +134,19 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               advancedMediaOnly
             />
             <AudioSettingsPanel settings={settings} onChange={onChange} />
-            <VideoSection weddingId={settings.id || 1} isAdmin cardStyle={settings.cardStyle} />
+            <div
+              className="rounded-3xl border border-[#E5E2D0] overflow-hidden"
+              style={{ backgroundColor: resolveInvitationTheme(settings, BIRTHDAY_CARD_THEMES, 'classic-gold').bgHex }}
+            >
+              <VideoSection
+                weddingId={settings.id || 1}
+                isAdmin
+                cardStyle={settings.cardStyle}
+                dividerStyle={settings.dividerStyle}
+                settings={settings}
+                onChange={onChange}
+              />
+            </div>
           </div>
         ),
       },

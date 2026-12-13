@@ -282,6 +282,7 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
         setNewVideoUrl('');
         setNewVideoDesc('');
         loadCoupleVideos();
+        window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
       }
     } catch (err) {
       console.error('Error adding video:', err);
@@ -304,12 +305,14 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
     const created = await response.json();
     setVideoList((current) => [created, ...current.filter((entry) => entry.videoUrl !== created.videoUrl)]);
     onChange({ showVideoMemories: true });
+    window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
   };
 
   const handleDeleteVideo = async (videoId: number) => {
     try {
       setVideoList((prev) => prev.filter((v) => v.id !== videoId));
       await fetch(`/api/videos/${videoId}`, { method: 'DELETE' });
+      window.dispatchEvent(new CustomEvent('atelier:videos-refresh', { detail: { weddingId: settings.id || 1 } }));
     } catch (err) {
       console.error('Error deleting video:', err);
     }
@@ -2120,7 +2123,14 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                     Agregar Video a la Invitación
                   </h5>
 
-                  <DrivePhotoPicker settings={settings} onChange={onChange} defaultDestination="video" onSelectVideo={addDriveVideoToStory} />
+                  <DrivePhotoPicker
+                    settings={settings}
+                    onChange={onChange}
+                    defaultDestination="video"
+                    inline
+                    addedVideoUrls={videoList.map((v) => v.videoUrl)}
+                    onSelectVideo={addDriveVideoToStory}
+                  />
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
@@ -2158,7 +2168,7 @@ export const SimpleModeInline: React.FC<SimpleModeInlineProps> = ({
                       Enlace del Video (URL de YouTube / Vimeo / TikTok)
                     </label>
                     <input
-                      type="url"
+                      type="text"
                       value={newVideoUrl}
                       onChange={(e) => setNewVideoUrl(e.target.value)}
                       placeholder="https://www.youtube.com/watch?v=..."
