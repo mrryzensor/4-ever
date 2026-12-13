@@ -236,7 +236,7 @@ const IframeVideoPlayer: React.FC<{
   return (
     <div
       className={`relative w-full rounded-2xl overflow-hidden bg-black shadow-lg ${
-        tallOnMobile ? 'h-[360px] sm:h-auto sm:aspect-video' : 'aspect-video'
+        tallOnMobile ? 'h-[260px] sm:h-auto sm:aspect-video' : 'aspect-video'
       }`}
     >
       {!iframeLoaded && (
@@ -523,7 +523,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
 
   return (
     <section
-      className="w-full px-3 sm:px-8 md:px-12 lg:px-16 py-10 sm:py-14 bg-transparent"
+      className="w-full px-1.5 sm:px-8 md:px-12 lg:px-16 py-10 sm:py-14 bg-transparent"
       id="videos"
     >
       <div className="max-w-4xl mx-auto text-center mb-8 sm:mb-10">
@@ -797,7 +797,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
               <motion.div
                 layout
                 key={video.id}
-                className={`min-w-0 w-full backdrop-blur-sm rounded-3xl p-2.5 sm:p-5 border shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
+                className={`min-w-0 w-full backdrop-blur-sm rounded-2xl sm:rounded-3xl p-1.5 sm:p-5 border shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
                   isDark
                     ? `${activeTheme.cardBgClass} text-[#FDFCF0]`
                     : activeTheme.cardBgClass
@@ -805,7 +805,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
               >
                 {renderEmbed(video)}
 
-                <div className="mt-4 flex min-w-0 items-start justify-between gap-3">
+                <div className="mt-3 sm:mt-4 px-2 pb-1.5 sm:px-0 sm:pb-0 flex min-w-0 items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span
