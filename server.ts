@@ -2097,25 +2097,40 @@ async function startServer() {
     const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
     if (!configuredFolder || configuredFolder.folderId !== folderId) return res.status(404).send('Esta carpeta no está configurada para el evento.');
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90000);
-    const onClientClose = () => {
-      controller.abort();
-    };
-    res.on('close', onClientClose);
+    const driveHeaders: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
+    const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
+    const keyPairs = [[folderId, configuredFolder.resourceKey || ''], [fileId, resourceKey]]
+      .filter(([id, key], index, entries) => Boolean(key) && entries.findIndex(([otherId]) => otherId === id) === index)
+      .map(([id, key]) => `${id}/${key}`);
+    if (keyPairs.length) driveHeaders['X-Goog-Drive-Resource-Keys'] = keyPairs.join(',');
 
+    if (req.method === 'HEAD') {
+      try {
+        const metaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
+        metaUrl.searchParams.set('fields', 'id,mimeType,size');
+        metaUrl.searchParams.set('supportsAllDrives', 'true');
+        const metaRes = await fetch(metaUrl, { headers: driveHeaders, signal: AbortSignal.timeout(15000) });
+        if (!metaRes.ok) return res.sendStatus(metaRes.status === 404 ? 404 : 502);
+        const meta = await metaRes.json() as { mimeType?: string; size?: string };
+        res.setHeader('Content-Type', meta.mimeType || 'video/mp4');
+        if (meta.size) res.setHeader('Content-Length', meta.size);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.status(200).end();
+      } catch (error) {
+        console.error('Google Drive video HEAD failed:', error instanceof Error ? error.message : 'Unknown error');
+        return res.sendStatus(502);
+      }
+    }
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const mediaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
       mediaUrl.searchParams.set('alt', 'media');
       mediaUrl.searchParams.set('supportsAllDrives', 'true');
-      const headers: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
-      const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
-      const keyPairs = [[folderId, configuredFolder.resourceKey || ''], [fileId, resourceKey]]
-        .filter(([id, key], index, entries) => Boolean(key) && entries.findIndex(([otherId]) => otherId === id) === index)
-        .map(([id, key]) => `${id}/${key}`);
-      if (keyPairs.length) headers['X-Goog-Drive-Resource-Keys'] = keyPairs.join(',');
+      const headers: Record<string, string> = { ...driveHeaders };
 
-      const MAX_STREAM_CHUNK_BYTES = 3 * 1024 * 1024;
+      const MAX_STREAM_CHUNK_BYTES = 2 * 1024 * 1024;
       const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
       if (rawRange) {
         const rangeMatch = /^bytes=(\d+)-(\d*)$/i.exec(rawRange);
@@ -2133,7 +2148,7 @@ async function startServer() {
         headers.Range = `bytes=${start}-${clampedEnd}`;
       }
 
-      const upstream = await fetch(mediaUrl, { headers, signal: controller.signal });
+      const upstream = await fetch(mediaUrl, { headers, signal: AbortSignal.timeout(45000) });
       if (upstream.status === 416) {
         const contentRange = upstream.headers.get('content-range');
         if (contentRange) res.setHeader('Content-Range', contentRange);
@@ -2141,34 +2156,73 @@ async function startServer() {
         return res.status(416).end();
       }
       if (!upstream.ok || !upstream.body) {
+        console.warn(`Google Drive video upstream HTTP ${upstream.status} for file ${fileId}`);
         return res.status(upstream.status === 404 ? 404 : 502).send('No se pudo cargar el video desde Drive.');
       }
 
-      res.status(upstream.status === 206 ? 206 : 200);
-      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+      const outHeaders: Record<string, string> = {
+        'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': 'inline',
+        'Cache-Control': 'private, max-age=3600',
+      };
       const contentLength = upstream.headers.get('content-length');
-      if (contentLength) res.setHeader('Content-Length', contentLength);
+      if (contentLength && !upstream.headers.get('content-encoding')) {
+        outHeaders['Content-Length'] = contentLength;
+      }
       const contentRange = upstream.headers.get('content-range');
-      if (contentRange) res.setHeader('Content-Range', contentRange);
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+      if (contentRange) outHeaders['Content-Range'] = contentRange;
 
-      const { Readable } = await import('stream');
-      const { pipeline } = await import('stream/promises');
-      await pipeline(Readable.fromWeb(upstream.body as any), res, { signal: controller.signal });
+      res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
+
+      reader = upstream.body.getReader();
+      let clientClosed = false;
+      const onClose = () => {
+        clientClosed = true;
+        void reader?.cancel().catch(() => {});
+      };
+      res.on('close', onClose);
+
+      try {
+        while (!clientClosed) {
+          const { done, value } = await reader.read();
+          if (done || clientClosed) break;
+          if (!value || value.byteLength === 0) continue;
+          if (res.destroyed || res.writableEnded) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          const canContinue = res.write(value);
+          if (!canContinue && !clientClosed && !res.destroyed) {
+            await new Promise<void>((resolve) => {
+              const finishDrain = () => {
+                res.off('drain', finishDrain);
+                res.off('close', finishDrain);
+                resolve();
+              };
+              res.once('drain', finishDrain);
+              res.once('close', finishDrain);
+            });
+          }
+        }
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      } finally {
+        res.off('close', onClose);
+      }
       return undefined;
     } catch (error: any) {
-      if (controller.signal.aborted || error?.name === 'AbortError' || error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+      await reader?.cancel().catch(() => {});
+      if (res.destroyed || res.writableEnded) {
         return undefined;
       }
       console.error('Google Drive video proxy failed:', error instanceof Error ? error.message : 'Unknown error');
       if (!res.headersSent) {
         return res.status(502).send('No se pudo cargar el video desde Drive.');
       }
+      res.destroy();
       return undefined;
-    } finally {
-      clearTimeout(timeoutId);
-      res.off('close', onClientClose);
     }
   });
 
