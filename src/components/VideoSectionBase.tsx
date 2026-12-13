@@ -64,6 +64,36 @@ const deriveDrivePosterUrl = (videoUrl: string): string | undefined => {
   return `${match[1]}/poster${match[2] || ''}`;
 };
 
+const getDriveEmbedUrl = (videoUrl: string): string | null => {
+  const normalized = normalizeDriveVideoUrl(videoUrl.trim());
+  const proxyMatch = /^\/api\/drive-folders\/[^/]+\/videos\/([A-Za-z0-9_-]+)(?:\?(.*))?$/.exec(normalized);
+  if (proxyMatch) {
+    const fileId = proxyMatch[1];
+    const params = new URLSearchParams(proxyMatch[2] || '');
+    const resourceKey = params.get('resourceKey') || params.get('resourcekey') || '';
+    const embed = new URL(`https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`);
+    if (resourceKey) embed.searchParams.set('resourcekey', resourceKey);
+    return embed.toString();
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    if (!['drive.google.com', 'www.drive.google.com'].includes(parsed.hostname)) {
+      return null;
+    }
+    const fileMatch = /^\/file\/d\/([A-Za-z0-9_-]+)/.exec(parsed.pathname);
+    const idParam = parsed.searchParams.get('id');
+    const fileId = fileMatch?.[1] || (idParam && /^[A-Za-z0-9_-]+$/.test(idParam) ? idParam : '');
+    if (!fileId) return null;
+    const resourceKey = parsed.searchParams.get('resourcekey') || parsed.searchParams.get('resourceKey') || '';
+    const embed = new URL(`https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`);
+    if (resourceKey) embed.searchParams.set('resourcekey', resourceKey);
+    return embed.toString();
+  } catch {
+    return null;
+  }
+};
+
 const DirectVideoPlayer: React.FC<{
   videoUrl: string;
   title: string;
@@ -191,28 +221,32 @@ const DirectVideoPlayer: React.FC<{
   );
 };
 
-const YouTubeVideoPlayer: React.FC<{
-  embedId: string;
+const IframeVideoPlayer: React.FC<{
+  src: string;
   title: string;
   accentColorHex: string;
-}> = ({ embedId, title, accentColorHex }) => {
+}> = ({ src, title, accentColorHex }) => {
   const [iframeLoaded, setIframeLoaded] = useState(false);
+
+  useEffect(() => {
+    setIframeLoaded(false);
+  }, [src]);
 
   return (
     <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
       {!iframeLoaded && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-stone-950 text-white">
           <div
-            className="h-11 w-11 rounded-full border-2 border-white/15 animate-spin"
+            className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border-2 border-white/15 animate-spin"
             style={{ borderTopColor: accentColorHex }}
           />
-          <p className="text-xs text-stone-300">Cargando reproductor...</p>
+          <p className="text-xs sm:text-sm text-stone-300">Cargando reproductor...</p>
         </div>
       )}
       <iframe
-        src={`https://www.youtube-nocookie.com/embed/${embedId}?rel=0`}
+        src={src}
         title={title}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
         onLoad={() => setIframeLoaded(true)}
         className="relative z-10 w-full h-full border-0"
@@ -404,8 +438,19 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
   const renderEmbed = (video: WeddingVideo) => {
     if (video.platform === 'youtube' && video.embedId) {
       return (
-        <YouTubeVideoPlayer
-          embedId={video.embedId}
+        <IframeVideoPlayer
+          src={`https://www.youtube-nocookie.com/embed/${video.embedId}?rel=0`}
+          title={video.title}
+          accentColorHex={activeTheme.accentColorHex}
+        />
+      );
+    }
+
+    const driveEmbedUrl = getDriveEmbedUrl(video.videoUrl);
+    if (driveEmbedUrl) {
+      return (
+        <IframeVideoPlayer
+          src={driveEmbedUrl}
           title={video.title}
           accentColorHex={activeTheme.accentColorHex}
         />
@@ -765,7 +810,9 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
                             : 'bg-[#FAF9F0] text-[#5A5A40] border-[#E5E2D0]'
                         }`}
                       >
-                        {video.platform}
+                        {video.platform === 'direct' && getDriveEmbedUrl(video.videoUrl)
+                          ? 'Google Drive'
+                          : video.platform}
                       </span>
                       <span
                         data-typography-role="detail"
