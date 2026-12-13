@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ExternalLink,
@@ -221,19 +221,48 @@ const DirectVideoPlayer: React.FC<{
   );
 };
 
+const DRIVE_EMBED_BASE_WIDTH = 640;
+const DRIVE_EMBED_BASE_HEIGHT = 360;
+
 const IframeVideoPlayer: React.FC<{
   src: string;
   title: string;
   accentColorHex: string;
-}> = ({ src, title, accentColorHex }) => {
+  scaleToDesktopViewport?: boolean;
+}> = ({ src, title, accentColorHex, scaleToDesktopViewport = false }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [containerWidth, setContainerWidth] = useState(0);
 
   useEffect(() => {
     setIframeLoaded(false);
   }, [src]);
 
+  useLayoutEffect(() => {
+    if (!scaleToDesktopViewport) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => setContainerWidth(el.clientWidth);
+    updateWidth();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateWidth) : null;
+    observer?.observe(el);
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [scaleToDesktopViewport]);
+
+  const isMeasured = !scaleToDesktopViewport || containerWidth > 0;
+  const shouldScale =
+    scaleToDesktopViewport && containerWidth > 0 && containerWidth < DRIVE_EMBED_BASE_WIDTH;
+  const scale = shouldScale ? containerWidth / DRIVE_EMBED_BASE_WIDTH : 1;
+
   return (
-    <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
+    <div
+      ref={containerRef}
+      className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg"
+    >
       {!iframeLoaded && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-stone-950 text-white">
           <div
@@ -243,14 +272,30 @@ const IframeVideoPlayer: React.FC<{
           <p className="text-xs sm:text-sm text-stone-300">Cargando reproductor...</p>
         </div>
       )}
-      <iframe
-        src={src}
-        title={title}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-        allowFullScreen
-        onLoad={() => setIframeLoaded(true)}
-        className="relative z-0 block w-full h-full border-0"
-      />
+      {isMeasured && (
+        <iframe
+          src={src}
+          title={title}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+          allowFullScreen
+          onLoad={() => setIframeLoaded(true)}
+          style={
+            shouldScale
+              ? {
+                  width: `${DRIVE_EMBED_BASE_WIDTH}px`,
+                  height: `${DRIVE_EMBED_BASE_HEIGHT}px`,
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                }
+              : undefined
+          }
+          className={
+            shouldScale
+              ? 'absolute top-0 left-0 z-0 border-0'
+              : 'relative z-0 block w-full h-full border-0'
+          }
+        />
+      )}
     </div>
   );
 };
@@ -453,6 +498,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
           src={driveEmbedUrl}
           title={video.title}
           accentColorHex={activeTheme.accentColorHex}
+          scaleToDesktopViewport
         />
       );
     }
