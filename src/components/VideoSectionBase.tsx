@@ -6,7 +6,6 @@ import {
   Folder,
   Link as LinkIcon,
   Loader2,
-  Play,
   Plus,
   RefreshCw,
   Trash2,
@@ -226,23 +225,16 @@ const IframeVideoPlayer: React.FC<{
   src: string;
   title: string;
   accentColorHex: string;
-  posterUrl?: string;
-}> = ({ src, title, accentColorHex, posterUrl }) => {
+}> = ({ src, title, accentColorHex }) => {
   const [iframeLoaded, setIframeLoaded] = useState(false);
-  const [posterDismissed, setPosterDismissed] = useState(false);
-  const [posterFailed, setPosterFailed] = useState(false);
 
   useEffect(() => {
     setIframeLoaded(false);
-    setPosterDismissed(false);
-    setPosterFailed(false);
-  }, [src, posterUrl]);
-
-  const showPosterFacade = Boolean(posterUrl) && !posterFailed && !posterDismissed;
+  }, [src]);
 
   return (
     <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black shadow-lg">
-      {!iframeLoaded && !showPosterFacade && (
+      {!iframeLoaded && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-stone-950 text-white">
           <div
             className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border-2 border-white/15 animate-spin"
@@ -257,33 +249,8 @@ const IframeVideoPlayer: React.FC<{
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
         onLoad={() => setIframeLoaded(true)}
-        className="relative z-0 w-full h-full border-0"
+        className="relative z-0 block w-full h-full border-0"
       />
-      {showPosterFacade && (
-        <button
-          type="button"
-          onClick={() => setPosterDismissed(true)}
-          aria-label={`Reproducir ${title}`}
-          className="group absolute inset-0 z-20 flex items-center justify-center bg-black cursor-pointer focus:outline-none"
-        >
-          <img
-            src={posterUrl}
-            alt={title}
-            onError={() => setPosterFailed(true)}
-            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.02]"
-          />
-          <span className="absolute inset-0 bg-black/25 transition-colors group-hover:bg-black/35" />
-          <span
-            className="relative z-10 flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full shadow-xl ring-4 ring-white/25 transition-transform duration-200 group-hover:scale-105"
-            style={{
-              backgroundColor: accentColorHex,
-              color: getContrastTextColor(accentColorHex),
-            }}
-          >
-            <Play className="h-6 w-6 sm:h-7 sm:w-7 fill-current translate-x-0.5" />
-          </span>
-        </button>
-      )}
     </div>
   );
 };
@@ -486,7 +453,6 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
           src={driveEmbedUrl}
           title={video.title}
           accentColorHex={activeTheme.accentColorHex}
-          posterUrl={deriveDrivePosterUrl(video.videoUrl)}
         />
       );
     }
@@ -825,7 +791,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
               <motion.div
                 layout
                 key={video.id}
-                className={`min-w-0 w-full backdrop-blur-sm rounded-3xl p-5 border shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
+                className={`min-w-0 w-full backdrop-blur-sm rounded-3xl p-3 sm:p-5 border shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
                   isDark
                     ? `${activeTheme.cardBgClass} text-[#FDFCF0]`
                     : activeTheme.cardBgClass
