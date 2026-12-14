@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ExternalLink,
@@ -6,10 +6,16 @@ import {
   Folder,
   Link as LinkIcon,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Trash2,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -22,6 +28,12 @@ import { toast } from '../lib/toast.ts';
 import { resolveInvitationTheme } from '../lib/invitationTheme.ts';
 import { getContrastTextColor } from '../lib/colorUtils.ts';
 import { parseDriveFolderUrl } from '../lib/driveFolder.ts';
+import {
+  notifyExclusiveVideoPlay,
+  PRESENTATION_AUDIO_MANUAL_PLAY_EVENT,
+  reportVideoAudioState,
+  VIDEO_EXCLUSIVE_PLAY_EVENT,
+} from '../lib/mediaAudioCoordinator.ts';
 import {
   DriveFolderVideoItem,
   DriveVideoBrowser,
@@ -94,27 +106,129 @@ const getDriveEmbedUrl = (videoUrl: string): string | null => {
   }
 };
 
+const isDriveFolderProxyVideoUrl = (videoUrl: string): boolean => {
+  const normalized = normalizeDriveVideoUrl(videoUrl.trim());
+  return /^\/api\/drive-folders\/[^/]+\/videos\/[A-Za-z0-9_-]+/.test(normalized);
+};
+
+const formatVideoTime = (seconds: number): string => {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+};
+
 const DirectVideoPlayer: React.FC<{
   videoUrl: string;
   title: string;
   accentColorHex: string;
-}> = ({ videoUrl, title, accentColorHex }) => {
+  fallbackDriveEmbedUrl?: string | null;
+}> = ({ videoUrl, title, accentColorHex, fallbackDriveEmbedUrl = null }) => {
   const playbackUrl = useMemo(() => normalizeDriveVideoUrl(videoUrl), [videoUrl]);
   const posterUrl = useMemo(() => deriveDrivePosterUrl(videoUrl), [videoUrl]);
+  const videoKey = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const lastPointerTypeRef = useRef<string>('mouse');
 
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedPercent, setBufferedPercent] = useState(0);
   const [hasError, setHasError] = useState(false);
+  const [useIframeFallback, setUseIframeFallback] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideControls = useCallback(() => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      const el = videoRef.current;
+      if (el && !el.paused && !el.ended) {
+        setControlsVisible(false);
+      }
+    }, 2200);
+  }, [clearHideTimer]);
+
+  const revealControlsTemporarily = useCallback(() => {
+    setControlsVisible(true);
+    const el = videoRef.current;
+    if (el && !el.paused && !el.ended) {
+      scheduleHideControls();
+    } else {
+      clearHideTimer();
+    }
+  }, [clearHideTimer, scheduleHideControls]);
+
   useEffect(() => {
-    setIsInitialLoading(true);
+    setIsInitialLoading(false);
     setIsBuffering(false);
     setBufferedPercent(0);
     setHasError(false);
-  }, [playbackUrl, retryCount]);
+    setHasStarted(false);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setControlsVisible(true);
+    clearHideTimer();
+  }, [playbackUrl, retryCount, clearHideTimer]);
+
+  useEffect(() => {
+    reportVideoAudioState(videoKey, isPlaying && !isMuted);
+    return () => {
+      reportVideoAudioState(videoKey, false);
+    };
+  }, [videoKey, isPlaying, isMuted]);
+
+  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+
+  useEffect(() => {
+    const handleOtherVideoPlay = (event: Event) => {
+      const otherKey = (event as CustomEvent<{ videoKey?: string }>).detail?.videoKey;
+      if (otherKey === videoKey) return;
+      const el = videoRef.current;
+      if (el && !el.paused) {
+        el.pause();
+      }
+    };
+    const handlePresentationAudioPlay = () => {
+      const el = videoRef.current;
+      if (el && !el.paused) {
+        el.pause();
+      }
+    };
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement && containerRef.current?.contains(document.fullscreenElement) || document.fullscreenElement === containerRef.current));
+    };
+
+    window.addEventListener(VIDEO_EXCLUSIVE_PLAY_EVENT, handleOtherVideoPlay);
+    window.addEventListener(PRESENTATION_AUDIO_MANUAL_PLAY_EVENT, handlePresentationAudioPlay);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      window.removeEventListener(VIDEO_EXCLUSIVE_PLAY_EVENT, handleOtherVideoPlay);
+      window.removeEventListener(PRESENTATION_AUDIO_MANUAL_PLAY_EVENT, handlePresentationAudioPlay);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [videoKey]);
 
   const updateBuffered = useCallback(() => {
     const el = videoRef.current;
@@ -126,26 +240,125 @@ const DirectVideoPlayer: React.FC<{
     setBufferedPercent(pct);
   }, []);
 
+  const togglePlay = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused || el.ended) {
+      setHasStarted(true);
+      setIsInitialLoading(el.readyState < 2);
+      void el.play().catch(() => {
+        setIsInitialLoading(false);
+        setIsBuffering(false);
+      });
+    } else {
+      el.pause();
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    if (!el.muted && el.volume === 0) {
+      el.volume = 1;
+    }
+    setIsMuted(el.muted || el.volume === 0);
+    revealControlsTemporarily();
+  }, [revealControlsTemporarily]);
+
+  const toggleFullscreen = useCallback(() => {
+    const container = containerRef.current;
+    const videoEl = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (container?.requestFullscreen) {
+      void container.requestFullscreen().catch(() => {
+        videoEl?.webkitEnterFullscreen?.();
+      });
+    } else {
+      videoEl?.webkitEnterFullscreen?.();
+    }
+    revealControlsTemporarily();
+  }, [revealControlsTemporarily]);
+
+  const handleSurfaceClick = useCallback(() => {
+    if (!hasStarted || !isPlaying) {
+      togglePlay();
+      return;
+    }
+    if (lastPointerTypeRef.current !== 'mouse') {
+      if (controlsVisible) {
+        setControlsVisible(false);
+        clearHideTimer();
+      } else {
+        revealControlsTemporarily();
+      }
+      return;
+    }
+    togglePlay();
+  }, [hasStarted, isPlaying, controlsVisible, togglePlay, clearHideTimer, revealControlsTemporarily]);
+
+  if (useIframeFallback && fallbackDriveEmbedUrl) {
+    return (
+      <IframeVideoPlayer
+        src={fallbackDriveEmbedUrl}
+        title={title}
+        accentColorHex={accentColorHex}
+        tallOnMobile
+      />
+    );
+  }
+
   const showOverlayLoader = !hasError && (isInitialLoading || isBuffering);
+  const showControlsBar = !hasError && hasStarted && (!isPlaying || controlsVisible);
+  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   return (
-    <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-stone-950 shadow-lg">
+    <div
+      ref={containerRef}
+      data-video-player="true"
+      onPointerDown={(event) => {
+        lastPointerTypeRef.current = event.pointerType || 'mouse';
+      }}
+      onMouseEnter={() => {
+        if (hasStarted) revealControlsTemporarily();
+      }}
+      onMouseMove={() => {
+        if (hasStarted) revealControlsTemporarily();
+      }}
+      onMouseLeave={() => {
+        if (isPlaying) {
+          clearHideTimer();
+          setControlsVisible(false);
+        }
+      }}
+      className={`relative w-full overflow-hidden bg-black shadow-lg select-none ${
+        isFullscreen ? 'h-full w-full rounded-none' : 'aspect-video rounded-2xl'
+      }`}
+    >
       <video
         key={`${playbackUrl}-${retryCount}`}
         ref={videoRef}
         src={playbackUrl}
         poster={posterUrl}
-        controls
         playsInline
         preload="metadata"
         aria-label={title}
-        onLoadStart={() => {
-          setIsInitialLoading(true);
-          setHasError(false);
-        }}
-        onLoadedMetadata={() => {
+        onClick={handleSurfaceClick}
+        onLoadedMetadata={(event) => {
+          const el = event.currentTarget;
+          setDuration(Number.isFinite(el.duration) ? el.duration : 0);
           setIsInitialLoading(false);
           updateBuffered();
+        }}
+        onDurationChange={(event) => {
+          const el = event.currentTarget;
+          setDuration(Number.isFinite(el.duration) ? el.duration : 0);
+        }}
+        onTimeUpdate={(event) => {
+          setCurrentTime(event.currentTarget.currentTime);
         }}
         onLoadedData={() => {
           setIsInitialLoading(false);
@@ -158,63 +371,192 @@ const DirectVideoPlayer: React.FC<{
           updateBuffered();
         }}
         onWaiting={() => {
-          setIsBuffering(true);
+          if (hasStarted) setIsBuffering(true);
           updateBuffered();
         }}
         onStalled={() => {
-          setIsBuffering(true);
+          if (hasStarted) setIsBuffering(true);
+        }}
+        onPlay={() => {
+          setHasStarted(true);
+          setIsPlaying(true);
+          notifyExclusiveVideoPlay(videoKey);
+          scheduleHideControls();
         }}
         onPlaying={() => {
+          setHasStarted(true);
+          setIsPlaying(true);
           setIsInitialLoading(false);
           setIsBuffering(false);
+          scheduleHideControls();
+        }}
+        onPause={() => {
+          setIsPlaying(false);
+          setIsBuffering(false);
+          clearHideTimer();
+          setControlsVisible(true);
+        }}
+        onEnded={() => {
+          setIsPlaying(false);
+          setIsBuffering(false);
+          clearHideTimer();
+          setControlsVisible(true);
+        }}
+        onVolumeChange={(event) => {
+          const el = event.currentTarget;
+          setIsMuted(el.muted || el.volume === 0);
         }}
         onProgress={updateBuffered}
         onError={() => {
           setIsInitialLoading(false);
           setIsBuffering(false);
+          setIsPlaying(false);
           setHasError(true);
         }}
-        className="w-full h-full object-contain bg-black"
+        className="block w-full h-full object-contain bg-black cursor-pointer"
       />
 
+      {/* Initial poster play overlay before first play (no dark wash while playing) */}
+      {!hasStarted && !hasError && !showOverlayLoader && (
+        <button
+          type="button"
+          onClick={togglePlay}
+          aria-label={`Reproducir ${title}`}
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black/15 hover:bg-black/25 transition-colors cursor-pointer focus:outline-none"
+        >
+          <span
+            className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full shadow-xl ring-4 ring-white/30 transition-transform duration-200 hover:scale-105"
+            style={{
+              backgroundColor: accentColorHex,
+              color: getContrastTextColor(accentColorHex),
+            }}
+          >
+            <Play className="h-6 w-6 sm:h-7 sm:w-7 fill-current translate-x-0.5" />
+          </span>
+        </button>
+      )}
+
+      {/* Buffering spinner only when actively loading/buffering */}
       {showOverlayLoader && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-12 flex items-center justify-center bg-black/35 backdrop-blur-[2px] px-4">
-          <div className="flex flex-col items-center gap-2.5 rounded-2xl bg-stone-950/80 border border-white/10 px-5 py-4 text-center text-white shadow-xl">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4">
+          <div className="flex flex-col items-center gap-2 rounded-2xl bg-stone-950/75 border border-white/10 px-4 py-3 text-center text-white shadow-xl">
             <div className="relative flex items-center justify-center">
               <div
-                className="h-11 w-11 sm:h-12 sm:w-12 rounded-full border-2 border-white/15 animate-spin"
+                className="h-10 w-10 sm:h-11 sm:w-11 rounded-full border-2 border-white/15 animate-spin"
                 style={{ borderTopColor: accentColorHex }}
               />
               <Film className="absolute h-4 w-4 text-white/85" />
             </div>
-            <div className="space-y-0.5">
-              <p className="text-xs sm:text-sm font-medium tracking-wide text-white">
-                {isBuffering ? 'Cargando búfer...' : 'Conectando transmisión...'}
-              </p>
-              {bufferedPercent > 0 && (
-                <p className="text-[10px] sm:text-[11px] text-stone-300 font-mono">
-                  {bufferedPercent}% en búfer
-                </p>
-              )}
-            </div>
+            <p className="text-xs font-medium text-white">
+              {isBuffering ? 'Cargando búfer...' : 'Conectando video...'}
+              {bufferedPercent > 0 ? ` (${bufferedPercent}%)` : ''}
+            </p>
           </div>
         </div>
       )}
 
+      {/* Clean bottom control bar: hidden during playback until hover/tap */}
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-3 pt-8 pb-2.5 transition-opacity duration-200 ${
+          showControlsBar ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 text-white">
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={isPlaying ? 'Pausar video' : 'Reproducir video'}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+          >
+            {isPlaying ? (
+              <Pause className="h-4 w-4 fill-current" />
+            ) : (
+              <Play className="h-4 w-4 fill-current translate-x-0.5" />
+            )}
+          </button>
+
+          <span className="shrink-0 text-[11px] font-mono text-white/90 tabular-nums">
+            {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
+          </span>
+
+          <div className="relative flex-1 flex items-center h-6">
+            <div className="absolute inset-x-0 h-1.5 rounded-full bg-white/25 overflow-hidden pointer-events-none">
+              <div
+                className="h-full bg-white/35 transition-all"
+                style={{ width: `${bufferedPercent}%` }}
+              />
+              <div
+                className="h-full -mt-1.5 transition-all"
+                style={{ width: `${progressPercent}%`, backgroundColor: accentColorHex }}
+              />
+            </div>
+            <input
+              type="range"
+              data-typography-role="control"
+              min={0}
+              max={duration || 0}
+              step={0.1}
+              value={Math.min(currentTime, duration || 0)}
+              aria-label="Progreso del video"
+              onChange={(event) => {
+                const nextTime = Number(event.target.value);
+                if (videoRef.current && Number.isFinite(nextTime)) {
+                  videoRef.current.currentTime = nextTime;
+                  setCurrentTime(nextTime);
+                }
+                revealControlsTemporarily();
+              }}
+              className="relative z-10 w-full h-5 opacity-0 cursor-pointer"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={isMuted ? 'Activar sonido' : 'Silenciar video'}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+          >
+            {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 transition-colors cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+
       {hasError && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-stone-950/90 p-5 text-center text-stone-200">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-stone-950/90 p-5 text-center text-stone-200">
           <Film className="h-9 w-9 text-stone-400" />
           <p className="text-xs sm:text-sm font-medium">
             No se pudo cargar la transmisión del video.
           </p>
-          <button
-            type="button"
-            onClick={() => setRetryCount((count) => count + 1)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-4 py-2 text-xs font-semibold text-white cursor-pointer transition-colors"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Reintentar</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRetryCount((count) => count + 1)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-4 py-2 text-xs font-semibold text-white cursor-pointer transition-colors"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Reintentar</span>
+            </button>
+            {fallbackDriveEmbedUrl && (
+              <button
+                type="button"
+                onClick={() => setUseIframeFallback(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-semibold text-white cursor-pointer transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Reproductor Drive</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -226,15 +568,65 @@ const IframeVideoPlayer: React.FC<{
   title: string;
   accentColorHex: string;
   tallOnMobile?: boolean;
-}> = ({ src, title, accentColorHex, tallOnMobile = false }) => {
+  isYouTube?: boolean;
+}> = ({ src, title, accentColorHex, tallOnMobile = false, isYouTube = false }) => {
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const videoKey = useId();
+  const ytStateRef = useRef<{ playing: boolean; muted: boolean }>({ playing: false, muted: false });
 
   useEffect(() => {
     setIframeLoaded(false);
-  }, [src]);
+    ytStateRef.current = { playing: false, muted: false };
+    reportVideoAudioState(videoKey, false);
+  }, [src, videoKey]);
+
+  useEffect(() => {
+    if (!isYouTube) return;
+    const handleMessage = (event: MessageEvent) => {
+      if (!event.origin.includes('youtube')) return;
+      if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) return;
+      try {
+        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (data?.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.playerState === 'number') {
+            ytStateRef.current.playing = data.info.playerState === 1;
+          }
+          if (typeof data.info.muted === 'boolean') {
+            ytStateRef.current.muted = data.info.muted;
+          }
+          const isAudible = ytStateRef.current.playing && !ytStateRef.current.muted;
+          if (isAudible) notifyExclusiveVideoPlay(videoKey);
+          reportVideoAudioState(videoKey, isAudible);
+        }
+      } catch {
+        // Ignore non-JSON YouTube messages
+      }
+    };
+    const handlePauseRequest = () => {
+      iframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+        '*',
+      );
+    };
+    const handleOtherVideoPlay = (event: Event) => {
+      const otherKey = (event as CustomEvent<{ videoKey?: string }>).detail?.videoKey;
+      if (otherKey !== videoKey) handlePauseRequest();
+    };
+    window.addEventListener('message', handleMessage);
+    window.addEventListener(VIDEO_EXCLUSIVE_PLAY_EVENT, handleOtherVideoPlay);
+    window.addEventListener(PRESENTATION_AUDIO_MANUAL_PLAY_EVENT, handlePauseRequest);
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      window.removeEventListener(VIDEO_EXCLUSIVE_PLAY_EVENT, handleOtherVideoPlay);
+      window.removeEventListener(PRESENTATION_AUDIO_MANUAL_PLAY_EVENT, handlePauseRequest);
+      reportVideoAudioState(videoKey, false);
+    };
+  }, [isYouTube, videoKey]);
 
   return (
     <div
+      data-video-player="true"
       className={`relative w-full rounded-2xl overflow-hidden bg-black shadow-lg ${
         tallOnMobile ? 'h-[260px] sm:h-auto sm:aspect-video' : 'aspect-video'
       }`}
@@ -249,11 +641,20 @@ const IframeVideoPlayer: React.FC<{
         </div>
       )}
       <iframe
+        ref={iframeRef}
         src={src}
         title={title}
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
-        onLoad={() => setIframeLoaded(true)}
+        onLoad={() => {
+          setIframeLoaded(true);
+          if (isYouTube) {
+            iframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ event: 'listening' }),
+              '*',
+            );
+          }
+        }}
         className="relative z-0 block w-full h-full border-0"
       />
     </div>
@@ -444,15 +845,16 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
     if (video.platform === 'youtube' && video.embedId) {
       return (
         <IframeVideoPlayer
-          src={`https://www.youtube-nocookie.com/embed/${video.embedId}?rel=0`}
+          src={`https://www.youtube-nocookie.com/embed/${video.embedId}?rel=0&enablejsapi=1`}
           title={video.title}
           accentColorHex={activeTheme.accentColorHex}
+          isYouTube
         />
       );
     }
 
     const driveEmbedUrl = getDriveEmbedUrl(video.videoUrl);
-    if (driveEmbedUrl) {
+    if (driveEmbedUrl && !isDriveFolderProxyVideoUrl(video.videoUrl)) {
       return (
         <IframeVideoPlayer
           src={driveEmbedUrl}
@@ -508,6 +910,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
         videoUrl={video.videoUrl}
         title={video.title}
         accentColorHex={activeTheme.accentColorHex}
+        fallbackDriveEmbedUrl={driveEmbedUrl}
       />
     );
   };

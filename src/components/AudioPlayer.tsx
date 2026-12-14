@@ -4,6 +4,7 @@ import { WeddingSettings } from '../types.ts';
 import { getAudioPlaylist } from '../lib/audioPlaylist.ts';
 import { getStreamAudioUrl } from '../lib/audioStream.ts';
 import { getEventPresentation } from '../lib/eventUtils.ts';
+import { hasActiveAudibleVideo, usePresentationAudioCoordination } from '../lib/mediaAudioCoordinator.ts';
 
 interface AudioPlayerProps {
   settings?: WeddingSettings;
@@ -225,7 +226,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
     const retryAfterGesture = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[data-audio-control]')) return;
+      if (target?.closest('[data-audio-control]') || target?.closest('[data-video-player]') || hasActiveAudibleVideo()) return;
       void requestPlayback().then(removeGestureListeners).catch(() => {});
     };
     const handleAudioPlay = () => removeGestureListeners();
@@ -249,14 +250,23 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
   }, [effectiveAudioUrl, autoplayOnLoad, isReadyToPlay]);
 
+  const { markManualPause, markManualPlay } = usePresentationAudioCoordination({
+    audioRef,
+    playbackRequestRef,
+    requestPlayback,
+    setIsPlaying,
+  });
+
   const togglePlay = () => {
     const audio = audioRef.current;
     if (!audio) return;
     if (!audio.paused && !audio.ended) {
+      markManualPause();
       audio.pause();
       playbackRequestRef.current = null;
       setIsPlaying(false);
     } else {
+      markManualPlay();
       void requestPlayback().catch((err) => console.log('Audio play error:', err));
     }
   };

@@ -2125,11 +2125,7 @@ async function startServer() {
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
-      const mediaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
-      mediaUrl.searchParams.set('alt', 'media');
-      mediaUrl.searchParams.set('supportsAllDrives', 'true');
-      const headers: Record<string, string> = { ...driveHeaders };
-
+      const rangeHeaders: Record<string, string> = {};
       const MAX_STREAM_CHUNK_BYTES = 2 * 1024 * 1024;
       const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
       if (rawRange) {
@@ -2145,10 +2141,61 @@ async function startServer() {
         const clampedEnd = requestedEnd !== null
           ? Math.min(requestedEnd, start + MAX_STREAM_CHUNK_BYTES - 1)
           : start + MAX_STREAM_CHUNK_BYTES - 1;
-        headers.Range = `bytes=${start}-${clampedEnd}`;
+        rangeHeaders.Range = `bytes=${start}-${clampedEnd}`;
       }
 
-      const upstream = await fetch(mediaUrl, { headers, signal: AbortSignal.timeout(45000) });
+      const effectiveResourceKey = resourceKey || configuredFolder.resourceKey || '';
+      const usercontentUrl = new URL('https://drive.usercontent.google.com/download');
+      usercontentUrl.searchParams.set('id', fileId);
+      usercontentUrl.searchParams.set('export', 'download');
+      usercontentUrl.searchParams.set('confirm', 't');
+      if (effectiveResourceKey) usercontentUrl.searchParams.set('resourcekey', effectiveResourceKey);
+
+      let upstream: Response | null = null;
+      try {
+        const directRes = await fetch(usercontentUrl, {
+          headers: rangeHeaders,
+          signal: AbortSignal.timeout(25000),
+        });
+        const directCt = (directRes.headers.get('content-type') || '').toLowerCase();
+        if (directRes.status === 416 || (directRes.ok && !directCt.includes('text/html'))) {
+          upstream = directRes;
+        } else if (directRes.ok && directCt.includes('text/html')) {
+          const html = await directRes.text();
+          const actionMatch = /action="([^"]+)"/i.exec(html);
+          if (actionMatch?.[1]) {
+            const confirmedUrl = new URL(actionMatch[1]);
+            for (const match of html.matchAll(/name="([^"]+)"\s+value="([^"]*)"/gi)) {
+              confirmedUrl.searchParams.set(match[1], match[2]);
+            }
+            const retryRes = await fetch(confirmedUrl, {
+              headers: rangeHeaders,
+              signal: AbortSignal.timeout(25000),
+            });
+            const retryCt = (retryRes.headers.get('content-type') || '').toLowerCase();
+            if (retryRes.status === 416 || (retryRes.ok && !retryCt.includes('text/html'))) {
+              upstream = retryRes;
+            } else {
+              await retryRes.body?.cancel().catch(() => {});
+            }
+          }
+        } else {
+          await directRes.body?.cancel().catch(() => {});
+        }
+      } catch {
+        upstream = null;
+      }
+
+      if (!upstream) {
+        const mediaUrl = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`);
+        mediaUrl.searchParams.set('alt', 'media');
+        mediaUrl.searchParams.set('supportsAllDrives', 'true');
+        upstream = await fetch(mediaUrl, {
+          headers: { ...driveHeaders, ...rangeHeaders },
+          signal: AbortSignal.timeout(45000),
+        });
+      }
+
       if (upstream.status === 416) {
         const contentRange = upstream.headers.get('content-range');
         if (contentRange) res.setHeader('Content-Range', contentRange);
@@ -2160,8 +2207,10 @@ async function startServer() {
         return res.status(upstream.status === 404 ? 404 : 502).send('No se pudo cargar el video desde Drive.');
       }
 
+      const rawCt = upstream.headers.get('content-type') || 'video/mp4';
+      const outContentType = rawCt.includes('application/octet-stream') ? 'video/mp4' : rawCt;
       const outHeaders: Record<string, string> = {
-        'Content-Type': upstream.headers.get('content-type') || 'video/mp4',
+        'Content-Type': outContentType,
         'Accept-Ranges': 'bytes',
         'Content-Disposition': 'inline',
         'Cache-Control': 'private, max-age=3600',
