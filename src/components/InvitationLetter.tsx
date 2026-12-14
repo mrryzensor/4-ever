@@ -116,6 +116,8 @@ const TintedLetterArtwork = ({
   height,
   filterId,
   envelopeColor,
+  clipRx,
+  preserveAspectRatio = 'xMidYMid meet',
 }: {
   source: string;
   viewBox: string;
@@ -123,14 +125,23 @@ const TintedLetterArtwork = ({
   height: number;
   filterId: string;
   envelopeColor: string;
+  clipRx?: number;
+  preserveAspectRatio?: string;
 }) => (
-  <svg aria-hidden="true" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="pointer-events-none h-full w-full">
+  <svg aria-hidden="true" viewBox={viewBox} preserveAspectRatio={preserveAspectRatio} className="pointer-events-none h-full w-full">
     <defs>
       <filter id={filterId} colorInterpolationFilters="sRGB">
         <feColorMatrix type="matrix" values={getEnvelopeTintMatrix(envelopeColor)} />
       </filter>
+      {clipRx ? (
+        <clipPath id={`${filterId}-clip`}>
+          <rect x="0" y="0" width={width} height={height} rx={clipRx} ry={clipRx} />
+        </clipPath>
+      ) : null}
     </defs>
-    <image href={source} x="0" y="0" width={width} height={height} filter={`url(#${filterId})`} />
+    <g clipPath={clipRx ? `url(#${filterId}-clip)` : undefined}>
+      <image href={source} x="0" y="0" width={width} height={height} filter={`url(#${filterId})`} />
+    </g>
   </svg>
 );
 
@@ -186,10 +197,10 @@ const SealedEnvelope = ({
       style={{ aspectRatio: 1.421, outlineColor: sealColor }}
     >
       <motion.div
-        className="absolute inset-0 overflow-hidden rounded-[1.5rem]"
-        animate={{ opacity: isOpening ? 0 : 1, scale: isOpening ? 0.96 : 1, y: isOpening ? -10 : 0 }}
+        className="absolute inset-x-0 bottom-0 origin-bottom"
+        animate={{ opacity: isOpening ? 0 : 1, scale: isOpening ? 0.985 : 1 }}
         transition={{ duration: 0.34, ease: 'easeIn' }}
-        style={{ filter: getLetterShadowStyle(envelopeShadowColor, envelopeShadowIntensity) }}
+        style={{ aspectRatio: 1.421, filter: getLetterShadowStyle(envelopeShadowColor, envelopeShadowIntensity) }}
       >
         <TintedLetterArtwork
           source="/carta-cerrada.svg"
@@ -198,13 +209,14 @@ const SealedEnvelope = ({
           height={1348.75}
           filterId={`${envelopeTintId}-closed`}
           envelopeColor={envelopeColor}
+          clipRx={41}
         />
       </motion.div>
       <motion.div
-        className="pointer-events-none absolute inset-0 overflow-hidden rounded-b-[1.5rem]"
+        className="pointer-events-none absolute inset-0 origin-bottom"
         initial={false}
-        animate={{ opacity: isOpening ? 1 : 0, scale: isOpening ? 1 : 0.92, y: isOpening ? 0 : 12 }}
-        transition={{ duration: 0.42, ease: 'easeOut', delay: isOpening ? 0.12 : 0 }}
+        animate={{ opacity: isOpening ? 1 : 0, scale: isOpening ? 1 : 0.97 }}
+        transition={{ duration: 0.42, ease: 'easeOut', delay: isOpening ? 0.1 : 0 }}
         style={{ filter: getLetterShadowStyle(envelopeShadowColor, envelopeShadowIntensity) }}
       >
         <TintedLetterArtwork
@@ -214,24 +226,27 @@ const SealedEnvelope = ({
           height={3859.5}
           filterId={`${envelopeTintId}-open`}
           envelopeColor={envelopeColor}
+          preserveAspectRatio="xMidYMax meet"
         />
       </motion.div>
-      <span aria-hidden="true" className="absolute left-1/2 top-[63.5%] w-[22%] -translate-x-1/2 -translate-y-1/2">
-        <motion.span
-          className="relative block w-full"
-          animate={{ opacity: isOpening ? 0 : 1, scale: isOpening ? 0.45 : 1, y: isOpening ? 12 : 0 }}
-          transition={{ duration: 0.27, ease: 'easeIn', delay: isOpening ? 0.04 : 0 }}
-          style={{
-            transformOrigin: 'center',
-            aspectRatio: `${sealAsset.width} / ${sealAsset.height}`,
-            filter: getLetterShadowStyle(sealShadowColor, sealShadowIntensity),
-          }}
-        >
-          <div className="relative w-full h-full transition-transform duration-300 ease-out group-hover:scale-115 group-active:scale-95">
-            <WaxSealGraphic design={sealDesign} color={sealColor} />
-            <span className="absolute left-1/2 top-1/2 z-10 block w-[70%] -translate-x-1/2 -translate-y-1/2 truncate text-center text-[clamp(0.58rem,3.1vw,0.95rem)] font-bold leading-none tracking-wide text-white" style={{ textShadow: '0 1px 3px rgba(0,0,0,.42)' }}>{sealText}</span>
-          </div>
-        </motion.span>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0" style={{ aspectRatio: 1.421 }}>
+        <span className="absolute left-1/2 top-[63.5%] w-[22%] -translate-x-1/2 -translate-y-1/2">
+          <motion.span
+            className="relative block w-full"
+            animate={{ opacity: isOpening ? 0 : 1, scale: isOpening ? 0.45 : 1, y: isOpening ? 12 : 0 }}
+            transition={{ duration: 0.27, ease: 'easeIn', delay: isOpening ? 0.04 : 0 }}
+            style={{
+              transformOrigin: 'center',
+              aspectRatio: `${sealAsset.width} / ${sealAsset.height}`,
+              filter: getLetterShadowStyle(sealShadowColor, sealShadowIntensity),
+            }}
+          >
+            <div className="relative w-full h-full transition-transform duration-300 ease-out group-hover:scale-115 group-active:scale-95">
+              <WaxSealGraphic design={sealDesign} color={sealColor} />
+              <span className="absolute left-1/2 top-1/2 z-10 block w-[70%] -translate-x-1/2 -translate-y-1/2 truncate text-center text-[clamp(0.58rem,3.1vw,0.95rem)] font-bold leading-none tracking-wide text-white" style={{ textShadow: '0 1px 3px rgba(0,0,0,.42)' }}>{sealText}</span>
+            </div>
+          </motion.span>
+        </span>
       </span>
     </motion.button>
   );
@@ -372,7 +387,7 @@ export const InvitationLetter: React.FC<InvitationLetterProps> = ({ settings, gu
           {guest?.fullName && <p className="mt-[clamp(0.15rem,0.6svh,0.5rem)] max-w-full break-words text-[clamp(0.68rem,1.8svh,1rem)] opacity-70 md:mt-3 md:text-lg">{guestLabel} {guest.fullName}</p>}
         </section>
 
-        <section className="relative z-10 flex min-h-0 shrink-0 flex-col items-center justify-center overflow-hidden px-3 py-0 sm:px-10 md:px-10 md:py-10 lg:px-14">
+        <section className="relative z-10 flex min-h-0 shrink-0 flex-col items-center justify-center px-3 py-0 sm:px-10 md:px-10 md:py-10 lg:px-14">
           <div className="relative flex w-[calc(31svh*1.421)] max-w-full flex-col items-center md:w-full md:max-w-[440px]">
             <SealedEnvelope
               envelopeColor={settings.envelopeColor || '#9F705A'}
@@ -415,7 +430,7 @@ export const InvitationLetter: React.FC<InvitationLetterProps> = ({ settings, gu
               {isOpening ? openingText : <><Heart className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" aria-hidden="true" />{ctaText}</>}
             </p>
           </div>
-          <p className="mt-[clamp(1.5rem,4.5svh,2.5rem)] max-w-full break-words text-center text-[clamp(1rem,2.7svh,1.35rem)] italic leading-tight tracking-[0.04em] opacity-65 md:mt-20 md:text-xl" style={{ color: heroColor, fontFamily: namesFont }}>{signoffText} {displayNames}</p>
+          <p className="mt-[clamp(1.5rem,4.5svh,2.5rem)] max-w-full break-words text-center text-[clamp(1rem,2.7svh,1.35rem)] italic leading-tight tracking-[0.04em] opacity-65 md:mt-10 md:text-xl" style={{ color: heroColor, fontFamily: namesFont }}>{signoffText} {displayNames}</p>
         </section>
       </motion.article>
     </main>
