@@ -748,11 +748,11 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
           </div>
 
           {/* FUSED INTERACTIVE CARDS GRID - items-start ensures expanding one card only expands that single card without stretching siblings */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-left my-8 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 text-left my-8 items-start">
             
             {/* 1. CEREMONIA RELIGIOSA (Interactive Card with Embedded Map, GPS and Waze - Fully Clickable) */}
             <div
-              className={`w-full ${settings.receptionSameAsCeremony ? 'md:col-span-2 max-w-4xl mx-auto' : ''} p-6 sm:p-8 transition-shadow flex flex-col justify-between border select-none group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-sm'} ${
+              className={`@container w-full min-w-0 ${settings.receptionSameAsCeremony ? 'lg:col-span-2 max-w-4xl mx-auto' : ''} p-6 sm:p-8 transition-shadow flex flex-col justify-between border select-none group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-sm'} ${
                 expandedSection === 'ceremony' ? 'ring-2 ring-amber-400/50' : 'hover:shadow-xl'
               }`}
             >
@@ -793,7 +793,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
               </div>
 
               {/* Action Toolbar */}
-              <div className={`mt-6 pt-4 border-t ${isDark ? 'border-stone-700/40' : 'border-stone-200/40'} flex items-center justify-between gap-2`}>
+              <div className={`mt-6 pt-4 border-t ${isDark ? 'border-stone-700/40' : 'border-stone-200/40'} flex flex-wrap items-center justify-between gap-2`}>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -844,7 +844,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
                     <div className="invitation-responsive-map w-full h-52 sm:h-64 rounded-2xl overflow-hidden border shadow-inner">
                       <iframe title="Mapa Ceremonia" width="100%" height="100%" src={ceremonyEmbedUrl} className="w-full h-full border-0" loading="lazy" />
                     </div>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="grid grid-cols-1 @[340px]:grid-cols-2 gap-2 pt-1">
                       <a
                         href={ceremonyDirectionsUrl}
                         target="_blank"
@@ -876,7 +876,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
             {/* 2. RECEPCIÓN & BANQUETE (Interactive Card with Embedded Map, GPS and Waze - Fully Clickable) */}
             {!settings.receptionSameAsCeremony && (
             <div
-              className={`p-6 sm:p-8 transition-shadow flex flex-col justify-between border select-none group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-sm'} ${
+              className={`@container min-w-0 p-6 sm:p-8 transition-shadow flex flex-col justify-between border select-none group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-sm'} ${
                 expandedSection === 'reception' ? 'ring-2 ring-amber-400/50' : 'hover:shadow-xl'
               }`}
             >
@@ -905,7 +905,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
               </div>
 
               {/* Action Toolbar */}
-              <div className={`mt-6 pt-4 border-t ${isDark ? 'border-stone-700/40' : 'border-stone-200/40'} flex items-center justify-between gap-2`}>
+              <div className={`mt-6 pt-4 border-t ${isDark ? 'border-stone-700/40' : 'border-stone-200/40'} flex flex-wrap items-center justify-between gap-2`}>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -956,7 +956,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
                     <div className="invitation-responsive-map w-full h-52 sm:h-64 rounded-2xl overflow-hidden border shadow-inner">
                       <iframe title="Mapa Recepción" width="100%" height="100%" src={receptionEmbedUrl} className="w-full h-full border-0" loading="lazy" />
                     </div>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="grid grid-cols-1 @[340px]:grid-cols-2 gap-2 pt-1">
                       <a
                         href={receptionDirectionsUrl}
                         target="_blank"
@@ -1271,12 +1271,12 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
                         <BankAccountDetails accounts={bankAccounts} isDark={isDark} copiedKey={copiedKey} onCopy={handleCopy} copy={giftCopy} />
                       )}
                       {visibleRegistryItems.map((reg, idx) => (
-                        <div key={idx} className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+                        <div key={idx} className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
                           isDark ? 'bg-stone-850 border-stone-600' : 'bg-white border-stone-200'
                         }`}>
-                          <div>
-                            <p className={`font-serif font-bold text-sm ${isDark ? 'text-white' : 'text-stone-900'}`}>{reg.title}</p>
-                            <p className={`text-xs ${isDark ? 'text-stone-300' : 'text-stone-500'}`}>{reg.description || 'Mesa de regalos en tienda'}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className={`font-serif font-bold text-sm break-words ${isDark ? 'text-white' : 'text-stone-900'}`}>{reg.title}</p>
+                            <p className={`text-xs break-words ${isDark ? 'text-stone-300' : 'text-stone-500'}`}>{reg.description || 'Mesa de regalos en tienda'}</p>
                           </div>
                           {reg.url && (
                             <a
@@ -1301,7 +1301,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
           {/* 5. DRESS CODE INTERACTIVE CARD & VISUAL FASHION GUIDE WITH COLOR PALETTE SELECTION (Fully Clickable) */}
           {settings.showDressCode !== false && (
             <div
-              className={`p-6 sm:p-8 max-w-5xl 2xl:max-w-6xl mx-auto my-8 text-center border select-none transition-shadow group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-md'} ${
+              className={`@container p-6 sm:p-8 max-w-5xl 2xl:max-w-6xl mx-auto my-8 text-center border select-none transition-shadow group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-md'} ${
                 expandedSection === 'dresscode' ? 'ring-2 ring-amber-400/50' : 'hover:shadow-xl'
               }`}
             >
@@ -1406,7 +1406,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
                         ))}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 items-center max-w-3xl mx-auto">
+                      <div className="grid grid-cols-1 @[560px]:grid-cols-2 gap-8 items-center max-w-3xl mx-auto">
                         {/* Woman Mockup */}
                         {(activeGenderView === 'both' || activeGenderView === 'women') && (
                           <div className="flex flex-col items-center">
@@ -1494,7 +1494,7 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
           {/* 6. TIPS & RECOMENDACIONES DE LOS NOVIOS (Configurable Interactive Section - Fully Clickable) */}
           {settings.showTips !== false && tipsList.length > 0 && (
             <div
-              className={`p-6 sm:p-8 max-w-5xl 2xl:max-w-6xl mx-auto my-8 text-center border select-none transition-shadow group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-md'} ${
+              className={`@container p-6 sm:p-8 max-w-5xl 2xl:max-w-6xl mx-auto my-8 text-center border select-none transition-shadow group relative ${theme.cardBgClass} ${theme.cardShapeClass || 'rounded-3xl'} ${theme.cardBorderDecoration || 'shadow-md'} ${
                 expandedSection === 'tips' ? 'ring-2 ring-amber-400/50' : 'hover:shadow-xl'
               }`}
             >
@@ -1558,22 +1558,22 @@ export const EnvelopeCard: React.FC<EnvelopeCardProps> = ({
                       onClick={(e) => e.stopPropagation()}
                       className={`mt-8 pt-6 border-t ${isDark ? 'border-stone-700/40' : 'border-stone-200/40'} overflow-hidden text-left`}
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 @[560px]:grid-cols-2 gap-4">
                         {tipsList.map((tip, idx) => (
                           <div
                             key={idx}
-                            className={`p-4 sm:p-5 rounded-2xl border transition-all flex items-start gap-3.5 ${
+                            className={`p-3.5 sm:p-5 rounded-2xl border transition-all flex items-start gap-3.5 min-w-0 ${
                               isDark ? 'bg-stone-850/95 border-stone-600 shadow-md' : 'bg-white border-stone-200 shadow-xs'
                             }`}
                           >
                             <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${theme.accentClass}`}>
                               {getTipIcon(tip.icon)}
                             </div>
-                            <div>
-                              <h4 className={`font-serif font-bold text-sm sm:text-base ${isDark ? 'text-white' : 'text-stone-900'}`}>
+                            <div className="min-w-0 flex-1">
+                              <h4 className={`font-serif font-bold text-sm sm:text-base break-words ${isDark ? 'text-white' : 'text-stone-900'}`}>
                                 {tip.title}
                               </h4>
-                              <p className={`invitation-card-copy text-xs sm:text-sm mt-1 leading-relaxed ${isDark ? 'text-stone-200' : 'text-stone-600'}`}>
+                              <p className={`invitation-card-copy text-xs sm:text-sm mt-1 leading-relaxed break-words ${isDark ? 'text-stone-200' : 'text-stone-600'}`}>
                                 {tip.desc}
                               </p>
                             </div>

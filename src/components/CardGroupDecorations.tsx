@@ -58,7 +58,7 @@ export const CardGroupDecorations: React.FC<CardGroupDecorationsProps> = ({
         .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
 
       const next: Separator[] = [];
-      const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+      const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
 
       if (!isDesktop) {
         for (let index = 1; index < visibleChildren.length; index += 1) {
