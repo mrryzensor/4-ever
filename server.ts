@@ -2158,25 +2158,29 @@ async function startServer() {
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const rangeHeaders: Record<string, string> = {};
-      // Trozo amplio: con 2 MB cada 1-2 s de vídeo era una ronda completa
-      // navegador -> proxy -> Google. Cloudflare pide al origen en rangos
-      // de 1 MiB, así que este techo solo aplica al navegador directo.
-      const MAX_STREAM_CHUNK_BYTES = 16 * 1024 * 1024;
+      // El rango se pasa a Google tal cual, sin recortar: para cachear un
+      // 206, Cloudflare exige que el fin devuelto coincida con el pedido o
+      // con el fin del archivo; un rango recortado (antes 16 MB) hace que
+      // sirva la respuesta truncada y el reproductor entre en bucle de
+      // error. El navegador/Cloudflare aborta el stream cuando ya tiene
+      // suficiente búfer y eso cancela la descarga desde Google.
       const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
       if (rawRange) {
-        const rangeMatch = /^bytes=(\d+)-(\d*)$/i.exec(rawRange);
+        const rangeMatch = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/i.exec(rawRange);
         if (!rangeMatch) {
           return res.status(416).send('Rango de bytes no válido.');
         }
-        const start = Number(rangeMatch[1]);
+        const start = rangeMatch[1] ? Number(rangeMatch[1]) : null;
         const requestedEnd = rangeMatch[2] ? Number(rangeMatch[2]) : null;
-        if (!Number.isSafeInteger(start) || start < 0 || (requestedEnd !== null && (!Number.isSafeInteger(requestedEnd) || requestedEnd < start))) {
+        const suffixLength = rangeMatch[3] ? Number(rangeMatch[3]) : null;
+        if (
+          (start !== null && (!Number.isSafeInteger(start) || start < 0)) ||
+          (requestedEnd !== null && (!Number.isSafeInteger(requestedEnd) || (start !== null && requestedEnd < start))) ||
+          (suffixLength !== null && (!Number.isSafeInteger(suffixLength) || suffixLength < 1))
+        ) {
           return res.status(416).send('Rango de bytes no válido.');
         }
-        const clampedEnd = requestedEnd !== null
-          ? Math.min(requestedEnd, start + MAX_STREAM_CHUNK_BYTES - 1)
-          : start + MAX_STREAM_CHUNK_BYTES - 1;
-        rangeHeaders.Range = `bytes=${start}-${clampedEnd}`;
+        rangeHeaders.Range = rawRange;
       }
 
       const effectiveResourceKey = resourceKey || configuredFolder.resourceKey || '';
