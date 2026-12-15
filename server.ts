@@ -2272,6 +2272,16 @@ async function startServer() {
         (upstream.status === 200 ? contentLength : null);
       if (totalSize) outHeaders.ETag = `"drive-${fileId}-${totalSize}"`;
 
+      // Registro mínimo para diagnosticar caché/precarga: solo el arranque
+      // del vídeo (rango desde 0 o sin rango), no cada trozo. Si Cloudflare
+      // sirve desde su borde, aquí no aparece ninguna línea.
+      if (!rawRange || /^bytes=0-/i.test(rawRange)) {
+        console.log(
+          `[drive-video] file=${fileId} range=${rawRange || '-'} status=${upstream.status} ` +
+            `contentRange=${contentRange || '-'} ray=${req.headers['cf-ray'] || '-'}`,
+        );
+      }
+
       res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
 
       reader = upstream.body.getReader();

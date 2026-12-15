@@ -90,6 +90,11 @@ async function warmVideoBytes(url: string, bytes: number): Promise<void> {
     const res = await fetch(url, {
       headers: { Range: `bytes=0-${bytes - 1}` },
       credentials: 'same-origin',
+      // Sin guardar el 206 parcial en la caché HTTP del navegador: el
+      // elemento <video> puede fallar al reutilizar una respuesta parcial
+      // guardada por fetch. La petición igual calienta el borde de
+      // Cloudflare, que es donde interesa que quede el vídeo.
+      cache: 'no-store',
       signal: controller.signal,
       // La precarga nunca debe competir con la carta ni con la música.
       priority: 'low',
