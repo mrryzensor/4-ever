@@ -28,6 +28,7 @@ import { toast } from '../lib/toast.ts';
 import { resolveInvitationTheme } from '../lib/invitationTheme.ts';
 import { getContrastTextColor } from '../lib/colorUtils.ts';
 import { parseDriveFolderUrl } from '../lib/driveFolder.ts';
+import { fetchWeddingVideos } from '../lib/videoPreload.ts';
 import {
   notifyExclusiveVideoPlay,
   PRESENTATION_AUDIO_MANUAL_PLAY_EVENT,
@@ -128,7 +129,9 @@ const DirectVideoPlayer: React.FC<{
   title: string;
   accentColorHex: string;
   fallbackDriveEmbedUrl?: string | null;
-}> = ({ videoUrl, title, accentColorHex, fallbackDriveEmbedUrl = null }) => {
+  /** Primer vídeo de la sección: bufferiza desde que se monta. */
+  eager?: boolean;
+}> = ({ videoUrl, title, accentColorHex, fallbackDriveEmbedUrl = null, eager = false }) => {
   const playbackUrl = useMemo(() => normalizeDriveVideoUrl(videoUrl), [videoUrl]);
   const posterUrl = useMemo(() => deriveDrivePosterUrl(videoUrl), [videoUrl]);
   const videoKey = useId();
@@ -143,6 +146,30 @@ const DirectVideoPlayer: React.FC<{
   const [hasError, setHasError] = useState(false);
   const [useIframeFallback, setUseIframeFallback] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  // Bufferizar en serio cuando la sección se acerca a la pantalla, no recién
+  // al pulsar play: el invitado tarda unos segundos bajando hasta el vídeo.
+  const [nearViewport, setNearViewport] = useState(eager);
+  const preloadMode = eager || nearViewport ? 'auto' : 'metadata';
+
+  useEffect(() => {
+    if (nearViewport) return;
+    const container = containerRef.current;
+    if (!container || typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '1200px 0px' },
+    );
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [nearViewport]);
 
   const [hasStarted, setHasStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -151,6 +178,17 @@ const DirectVideoPlayer: React.FC<{
   const [duration, setDuration] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!nearViewport || hasStarted) return;
+    const el = videoRef.current;
+    if (el && el.preload !== 'auto') {
+      el.preload = 'auto';
+      if (el.readyState < 3) el.load();
+    }
+    // hasStarted se lee al activarse la precarga; no reaccionar a su cambio.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nearViewport]);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -344,7 +382,7 @@ const DirectVideoPlayer: React.FC<{
         src={playbackUrl}
         poster={posterUrl}
         playsInline
-        preload="metadata"
+        preload={preloadMode}
         aria-label={title}
         onClick={handleSurfaceClick}
         onLoadedMetadata={(event) => {
@@ -644,6 +682,7 @@ const IframeVideoPlayer: React.FC<{
         ref={iframeRef}
         src={src}
         title={title}
+        loading="lazy"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
         onLoad={() => {
@@ -691,20 +730,21 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
     [settings?.galleryExternalAlbumUrl],
   );
 
-  const fetchVideos = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await fetch(`/api/videos?weddingId=${weddingId}`);
-      const data = await res.json();
-      if (Array.isArray(data)) {
+  const fetchVideos = useCallback(
+    async (forceRefresh = false) => {
+      try {
+        setLoading(true);
+        // Reusa la lista que la precarga pidió desde la carta/puerta.
+        const data = await fetchWeddingVideos(weddingId, forceRefresh);
         setVideos(data);
+      } catch (err) {
+        console.error('Error fetching videos:', err);
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      console.error('Error fetching videos:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [weddingId]);
+    },
+    [weddingId],
+  );
 
   useEffect(() => {
     void fetchVideos();
@@ -714,7 +754,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
     const handleCustomRefresh = (event: Event) => {
       const targetWeddingId = (event as CustomEvent<{ weddingId?: number }>).detail?.weddingId;
       if (targetWeddingId !== undefined && Number(targetWeddingId) !== Number(weddingId)) return;
-      void fetchVideos();
+      void fetchVideos(true);
     };
     const handlePostMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'ATELIER_REFRESH_VIDEOS') return;
@@ -724,7 +764,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
       ) {
         return;
       }
-      void fetchVideos();
+      void fetchVideos(true);
     };
     window.addEventListener('atelier:videos-refresh', handleCustomRefresh);
     window.addEventListener('message', handlePostMessage);
@@ -841,7 +881,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
     ? { color: activeTheme.textSecondaryClass }
     : undefined;
 
-  const renderEmbed = (video: WeddingVideo) => {
+  const renderEmbed = (video: WeddingVideo, index: number) => {
     if (video.platform === 'youtube' && video.embedId) {
       return (
         <IframeVideoPlayer
@@ -911,6 +951,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
         title={video.title}
         accentColorHex={activeTheme.accentColorHex}
         fallbackDriveEmbedUrl={driveEmbedUrl}
+        eager={index === 0}
       />
     );
   };
@@ -1196,7 +1237,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
           </div>
         ) : (
           <div className={videoGridClass}>
-            {videos.map((video) => (
+            {videos.map((video, index) => (
               <motion.div
                 layout
                 key={video.id}
@@ -1206,7 +1247,7 @@ export const VideoSectionBase: React.FC<VideoSectionBaseProps> = ({
                     : activeTheme.cardBgClass
                 }`}
               >
-                {renderEmbed(video)}
+                {renderEmbed(video, index)}
 
                 <div className="mt-3 sm:mt-4 px-2 pb-1.5 sm:px-0 sm:pb-0 flex min-w-0 items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">

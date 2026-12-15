@@ -1836,6 +1836,36 @@ async function startServer() {
   const DRIVE_IMAGE_WIDTHS = [640, 960, 1440, 1920] as const;
   const signDriveVideo = (secret: string, eventId: number, folderId: string, fileId: string) =>
     createHmac('sha256', secret).update(`drive-video:${eventId}:${folderId}:${fileId}`).digest('hex');
+
+  // El proxy de vídeo recibe una petición por trozo; sin estas cachés cada
+  // trozo repetía la consulta a Postgres y el baile de confirmación de
+  // Google. La carpeta configurada cambia rara vez (60 s) y el upstream que
+  // funcionó para un archivo suele seguir funcionando (10 min).
+  const driveFolderCheckCache = new Map<
+    number,
+    { folder: { folderId: string; resourceKey?: string } | null; expiresAt: number }
+  >();
+  const resolveConfiguredDriveFolder = async (weddingId: number) => {
+    const cached = driveFolderCheckCache.get(weddingId);
+    if (cached && cached.expiresAt > Date.now()) return cached.folder;
+    const settings = await getWeddingSettings(weddingId);
+    const folder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
+    driveFolderCheckCache.set(weddingId, {
+      folder,
+      expiresAt: Date.now() + (folder ? 60_000 : 10_000),
+    });
+    return folder;
+  };
+  const driveVideoUpstreamCache = new Map<
+    string,
+    { strategy: 'usercontent' | 'media'; expiresAt: number }
+  >();
+  const rememberDriveVideoUpstream = (fileId: string, strategy: 'usercontent' | 'media') => {
+    driveVideoUpstreamCache.set(fileId, { strategy, expiresAt: Date.now() + 10 * 60_000 });
+  };
+  // 1 h en el navegador y 7 días en el borde (Cloudflare): la URL firmada es
+  // estable por evento/archivo y el contenido de un fileId no cambia.
+  const DRIVE_VIDEO_CACHE_CONTROL = 'public, max-age=3600, s-maxage=604800';
   type DriveImageWidth = (typeof DRIVE_IMAGE_WIDTHS)[number];
   const signStableDriveAsset = (
     secret: string,
@@ -2093,8 +2123,7 @@ async function startServer() {
     const signatureBuffer = Buffer.from(signature);
     const expectedBuffer = Buffer.from(expected);
     if (signatureBuffer.length !== expectedBuffer.length || !timingSafeEqual(signatureBuffer, expectedBuffer)) return res.status(403).send('No se autorizó la reproducción de este video.');
-    const settings = await getWeddingSettings(weddingId);
-    const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
+    const configuredFolder = await resolveConfiguredDriveFolder(weddingId);
     if (!configuredFolder || configuredFolder.folderId !== folderId) return res.status(404).send('Esta carpeta no está configurada para el evento.');
 
     const driveHeaders: Record<string, string> = { 'X-Goog-Api-Key': apiKey };
@@ -2113,9 +2142,12 @@ async function startServer() {
         if (!metaRes.ok) return res.sendStatus(metaRes.status === 404 ? 404 : 502);
         const meta = await metaRes.json() as { mimeType?: string; size?: string };
         res.setHeader('Content-Type', meta.mimeType || 'video/mp4');
-        if (meta.size) res.setHeader('Content-Length', meta.size);
+        if (meta.size) {
+          res.setHeader('Content-Length', meta.size);
+          res.setHeader('ETag', `"drive-${fileId}-${meta.size}"`);
+        }
         res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.setHeader('Cache-Control', DRIVE_VIDEO_CACHE_CONTROL);
         return res.status(200).end();
       } catch (error) {
         console.error('Google Drive video HEAD failed:', error instanceof Error ? error.message : 'Unknown error');
@@ -2126,7 +2158,10 @@ async function startServer() {
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const rangeHeaders: Record<string, string> = {};
-      const MAX_STREAM_CHUNK_BYTES = 2 * 1024 * 1024;
+      // Trozo amplio: con 2 MB cada 1-2 s de vídeo era una ronda completa
+      // navegador -> proxy -> Google. Cloudflare pide al origen en rangos
+      // de 1 MiB, así que este techo solo aplica al navegador directo.
+      const MAX_STREAM_CHUNK_BYTES = 16 * 1024 * 1024;
       const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
       if (rawRange) {
         const rangeMatch = /^bytes=(\d+)-(\d*)$/i.exec(rawRange);
@@ -2152,7 +2187,11 @@ async function startServer() {
       if (effectiveResourceKey) usercontentUrl.searchParams.set('resourcekey', effectiveResourceKey);
 
       let upstream: Response | null = null;
+      const knownUpstream = driveVideoUpstreamCache.get(fileId);
+      const skipUsercontent =
+        knownUpstream?.strategy === 'media' && knownUpstream.expiresAt > Date.now();
       try {
+        if (skipUsercontent) throw new Error('upstream conocido: media');
         const directRes = await fetch(usercontentUrl, {
           headers: rangeHeaders,
           signal: AbortSignal.timeout(25000),
@@ -2160,6 +2199,7 @@ async function startServer() {
         const directCt = (directRes.headers.get('content-type') || '').toLowerCase();
         if (directRes.status === 416 || (directRes.ok && !directCt.includes('text/html'))) {
           upstream = directRes;
+          rememberDriveVideoUpstream(fileId, 'usercontent');
         } else if (directRes.ok && directCt.includes('text/html')) {
           const html = await directRes.text();
           const actionMatch = /action="([^"]+)"/i.exec(html);
@@ -2175,6 +2215,7 @@ async function startServer() {
             const retryCt = (retryRes.headers.get('content-type') || '').toLowerCase();
             if (retryRes.status === 416 || (retryRes.ok && !retryCt.includes('text/html'))) {
               upstream = retryRes;
+              rememberDriveVideoUpstream(fileId, 'usercontent');
             } else {
               await retryRes.body?.cancel().catch(() => {});
             }
@@ -2194,6 +2235,9 @@ async function startServer() {
           headers: { ...driveHeaders, ...rangeHeaders },
           signal: AbortSignal.timeout(45000),
         });
+        if (upstream.ok || upstream.status === 416) {
+          rememberDriveVideoUpstream(fileId, 'media');
+        }
       }
 
       if (upstream.status === 416) {
@@ -2213,7 +2257,7 @@ async function startServer() {
         'Content-Type': outContentType,
         'Accept-Ranges': 'bytes',
         'Content-Disposition': 'inline',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': DRIVE_VIDEO_CACHE_CONTROL,
       };
       const contentLength = upstream.headers.get('content-length');
       if (contentLength && !upstream.headers.get('content-encoding')) {
@@ -2221,6 +2265,12 @@ async function startServer() {
       }
       const contentRange = upstream.headers.get('content-range');
       if (contentRange) outHeaders['Content-Range'] = contentRange;
+      // ETag estable por archivo+tamaño: Cloudflare lo exige consistente
+      // entre trozos para cachear respuestas 206.
+      const totalSize =
+        contentRange?.match(/\/(\d+)$/)?.[1] ||
+        (upstream.status === 200 ? contentLength : null);
+      if (totalSize) outHeaders.ETag = `"drive-${fileId}-${totalSize}"`;
 
       res.writeHead(upstream.status === 206 ? 206 : 200, outHeaders);
 
@@ -2291,9 +2341,15 @@ async function startServer() {
     if (signatureBuffer.length !== expectedBuffer.length || !timingSafeEqual(signatureBuffer, expectedBuffer)) {
       return res.sendStatus(403);
     }
-    const settings = await getWeddingSettings(weddingId);
-    const configuredFolder = parseDriveFolderUrl(settings?.galleryExternalAlbumUrl);
+    const configuredFolder = await resolveConfiguredDriveFolder(weddingId);
     if (!configuredFolder || configuredFolder.folderId !== folderId) return res.sendStatus(404);
+
+    const posterEtag = `"drive-poster-${fileId}"`;
+    if (req.headers['if-none-match'] === posterEtag) {
+      res.setHeader('ETag', posterEtag);
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800');
+      return res.sendStatus(304);
+    }
 
     try {
       const resourceKey = typeof req.query.resourceKey === 'string' ? req.query.resourceKey : '';
@@ -2329,7 +2385,8 @@ async function startServer() {
       const image = Buffer.from(await posterResponse.arrayBuffer());
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(image.length));
-      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+      res.setHeader('ETag', posterEtag);
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800');
       return res.send(image);
     } catch {
       return res.sendStatus(404);

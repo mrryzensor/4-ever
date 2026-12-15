@@ -70,6 +70,7 @@ import { getThemeFontFamily } from './lib/rsvpButtonStyle.ts';
 import { resolveNumberFontFamily } from './lib/numberFonts.ts';
 import { NumberFontContext } from './lib/NumberFontContext.ts';
 import { resolveInvitationTheme } from './lib/invitationTheme.ts';
+import { preloadInvitationVideos } from './lib/videoPreload.ts';
 import { DEFAULT_WEDDING_SETTINGS } from './data/defaultSettings.ts';
 
 type AppView = 'portal' | 'landing' | 'dashboard' | 'invitation' | 'admin' | 'ceo';
@@ -984,6 +985,15 @@ export default function App() {
       image.onerror = null;
     };
   }, [currentView, loadingWedding, heroResourceKey, primaryHeroImage, heroFontFamily, readyHeroResourceKey]);
+
+  // Precarga del vídeo mientras el invitado ve la carta/puerta: la sección de
+  // vídeo no se monta hasta abrir, así que sin esto el búfer empezaría al
+  // pulsar play. Calienta lista, póster y primeros MB en segundo plano.
+  useEffect(() => {
+    if (currentView !== 'invitation' || loadingWedding) return;
+    if (!settings?.id || settings.showVideoMemories !== true) return;
+    preloadInvitationVideos(settings.id);
+  }, [currentView, loadingWedding, settings?.id, settings?.showVideoMemories]);
 
   const heroCountdownEnabled = settings?.showCountdown !== false && Boolean(settings?.heroShowCountdown);
   const hasVisibleContentSections = Boolean(
